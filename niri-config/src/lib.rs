@@ -1429,7 +1429,10 @@ mod tests {
                 },
                 level_meter: LevelMeter {
                     off: false,
+                    style: Glow,
                     width: 4.0,
+                    glow_width: 12.0,
+                    spike_length: 40.0,
                     low_color: Color {
                         r: 1.0,
                         g: 0.7019608,

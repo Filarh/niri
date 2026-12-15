@@ -482,13 +482,42 @@ fn validate_action(action: &Action) -> Result<(), String> {
         }
     }
 
-    if let Action::SetWindowBorderLevel { level, peak, .. } = action {
-        if !(0. ..=1.).contains(level) {
+    if let Action::SetWindowBorderLevel {
+        level,
+        peak,
+        profile,
+        spikes,
+        ..
+    } = action
+    {
+        let unit = 0. ..=1.;
+        if !unit.contains(level) {
             return Err(format!("level must be between 0 and 1: {level}"));
         }
         if let Some(peak) = peak {
-            if !(0. ..=1.).contains(peak) {
+            if !unit.contains(peak) {
                 return Err(format!("peak must be between 0 and 1: {peak}"));
+            }
+        }
+        if profile.len() > 64 {
+            return Err(String::from("profile can have at most 64 values"));
+        }
+        if let Some(value) = profile.iter().find(|v| !unit.contains(*v)) {
+            return Err(format!("profile values must be between 0 and 1: {value}"));
+        }
+        if spikes.len() > 16 {
+            return Err(String::from("there can be at most 16 spikes"));
+        }
+        for spike in spikes {
+            let valid = unit.contains(&spike.position)
+                && (0. ..=256.).contains(&spike.length)
+                && (0. ..=64.).contains(&spike.width)
+                && unit.contains(&spike.alpha);
+            if !valid {
+                return Err(format!(
+                    "spike position and alpha must be between 0 and 1, length between 0 and \
+                     256, and width between 0 and 64: {spike:?}"
+                ));
             }
         }
     }

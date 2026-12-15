@@ -15,12 +15,31 @@ uniform mat3 input_to_geo;
 uniform vec2 win_size;
 // Top-left, top-right, bottom-right, bottom-left.
 uniform vec4 win_radius;
+// 0: glow, 1: arc.
+uniform float style;
 uniform float width;
+uniform float glow_width;
 uniform float level;
 uniform float peak;
 uniform vec4 color_low;
 uniform vec4 color_high;
 uniform vec4 color_peak;
+// Glow width along the outline: 24 values evenly spaced from the bottom center clockwise.
+uniform vec4 profile0;
+uniform vec4 profile1;
+uniform vec4 profile2;
+uniform vec4 profile3;
+uniform vec4 profile4;
+uniform vec4 profile5;
+// Ink spikes: position along the outline (like the profile), length, base width, alpha.
+uniform vec4 spike0;
+uniform vec4 spike1;
+uniform vec4 spike2;
+uniform vec4 spike3;
+uniform vec4 spike4;
+uniform vec4 spike5;
+uniform vec4 spike6;
+uniform vec4 spike7;
 
 #define HALF_PI 1.5707963
 
@@ -107,6 +126,117 @@ float profile(float d, float lvl) {
     return max(core_alpha, glow) * inner * outer;
 }
 
+// Catmull-Rom weight of a profile value at distance x (in values) from it: interpolates the
+// values exactly, with crisp transitions between them.
+float catmull_rom(float x) {
+    x = abs(x);
+    if (x < 1.0)
+        return 1.5 * x * x * x - 2.5 * x * x + 1.0;
+    if (x < 2.0)
+        return -0.5 * x * x * x + 2.5 * x * x - 4.0 * x + 2.0;
+    return 0.0;
+}
+
+float knot(float value, float index, float pos) {
+    float x = pos * 24.0 - index;
+    // Wrap around the closed outline.
+    x -= 24.0 * floor((x + 12.0) / 24.0);
+    return value * catmull_rom(x);
+}
+
+// Glow width profile at pos along the outline.
+float profile_at(float pos) {
+    float v = 0.0;
+    v += knot(profile0.x, 0.0, pos) + knot(profile0.y, 1.0, pos);
+    v += knot(profile0.z, 2.0, pos) + knot(profile0.w, 3.0, pos);
+    v += knot(profile1.x, 4.0, pos) + knot(profile1.y, 5.0, pos);
+    v += knot(profile1.z, 6.0, pos) + knot(profile1.w, 7.0, pos);
+    v += knot(profile2.x, 8.0, pos) + knot(profile2.y, 9.0, pos);
+    v += knot(profile2.z, 10.0, pos) + knot(profile2.w, 11.0, pos);
+    v += knot(profile3.x, 12.0, pos) + knot(profile3.y, 13.0, pos);
+    v += knot(profile3.z, 14.0, pos) + knot(profile3.w, 15.0, pos);
+    v += knot(profile4.x, 16.0, pos) + knot(profile4.y, 17.0, pos);
+    v += knot(profile4.z, 18.0, pos) + knot(profile4.w, 19.0, pos);
+    v += knot(profile5.x, 20.0, pos) + knot(profile5.y, 21.0, pos);
+    v += knot(profile5.z, 22.0, pos) + knot(profile5.w, 23.0, pos);
+    return clamp(v, 0.0, 1.0);
+}
+
+// Coverage of an ink spike at pos along the outline and d outside the window: a tapered brush
+// stroke with a slight flick and a ragged, bleeding edge. Returns (coverage, fraction of length).
+vec2 spike_at(vec4 spike, float pos, float d, float perimeter) {
+    float len = spike.y;
+    if (spike.w <= 0.0 || len <= 0.0 || d < -1.0 || len + 2.0 < d)
+        return vec2(0.0);
+
+    float dp = pos - spike.x;
+    dp -= floor(dp + 0.5);
+    float t = dp * perimeter;
+    float k = clamp(d / len, 0.0, 1.0);
+
+    // Each spike flicks to its own side, from its position.
+    float flick = sin(spike.x * 97.0) * 0.18 * d * k;
+    float half_width = spike.z * 0.5 * pow(1.0 - k, 1.4) + 0.25;
+    // Ink bleeding into the paper: a ragged edge, fading towards the tip.
+    float ragged = sin(d * 0.9 + spike.x * 50.0) * 0.5 + sin(d * 2.3 + spike.x * 13.0) * 0.25;
+    half_width += ragged * 0.3 * spike.z * 0.5 * (1.0 - k);
+
+    float dist = abs(t - flick) - half_width;
+    float cov = clamp(0.5 - dist * niri_scale, 0.0, 1.0);
+    cov *= clamp((len - d) * niri_scale * 0.5 + 0.5, 0.0, 1.0);
+    return vec2(cov * spike.w, k);
+}
+
+vec4 over(vec4 top, vec4 bottom) {
+    return top + bottom * (1.0 - top.a);
+}
+
+// Premultiplied glow color and spikes at window coordinates p.
+vec4 glow_meter(vec2 p, float pos, float perimeter) {
+    float d = window_distance(p);
+    if (d < -1.0)
+        return vec4(0.0);
+
+    // Start slightly under the window so that no gap shows along its anti-aliased edge.
+    float inner = clamp(d * niri_scale + 1.0, 0.0, 1.0);
+
+    vec4 color = vec4(0.0);
+
+    float prof = profile_at(pos);
+    float w = glow_width * prof;
+    if (w > 0.05) {
+        // A crisp core hugging the window, and a halo fading out at the local width.
+        float core = w * 0.4;
+        float core_alpha = clamp((core - d) * niri_scale + 0.5, 0.0, 1.0);
+        float t = max(d - core, 0.0) / max(w - core, 0.5);
+        float halo = (1.0 - smoothstep(0.0, 1.0, t)) * mix(0.35, 0.7, prof);
+        float a = max(core_alpha, halo) * inner;
+
+        vec4 c = scale_color(prof);
+        c.rgb = min(c.rgb * (1.0 + 0.4 * core_alpha), 1.0);
+        c.a *= a;
+        color = vec4(linear_to_srgb(c.rgb) * c.a, c.a);
+    }
+
+    vec2 s = spike_at(spike0, pos, d, perimeter);
+    vec2 n = spike_at(spike1, pos, d, perimeter); if (s.x < n.x) s = n;
+    n = spike_at(spike2, pos, d, perimeter); if (s.x < n.x) s = n;
+    n = spike_at(spike3, pos, d, perimeter); if (s.x < n.x) s = n;
+    n = spike_at(spike4, pos, d, perimeter); if (s.x < n.x) s = n;
+    n = spike_at(spike5, pos, d, perimeter); if (s.x < n.x) s = n;
+    n = spike_at(spike6, pos, d, perimeter); if (s.x < n.x) s = n;
+    n = spike_at(spike7, pos, d, perimeter); if (s.x < n.x) s = n;
+
+    if (0.0 < s.x) {
+        // Ink: gold at the base turning crimson towards the tip.
+        vec3 rgb = mix(srgb_to_linear(color_high.rgb), srgb_to_linear(color_peak.rgb), s.y);
+        float a = s.x * inner * mix(color_high.a, color_peak.a, s.y);
+        color = over(vec4(linear_to_srgb(rgb) * a, a), color);
+    }
+
+    return color;
+}
+
 void main() {
     vec2 p = (input_to_geo * vec3(niri_v_coords, 1.0)).xy;
 
@@ -115,6 +245,19 @@ void main() {
         : half_arc(vec2(win_size.x - p.x, p.y), win_radius.z, win_radius.y);
     float s = arc.x;
     float total = max(arc.y, 1.0);
+
+    if (style < 0.5) {
+        // Position along the whole outline: 0 at the bottom center, clockwise.
+        float frac = 0.5 * s / total;
+        float pos = p.x < win_size.x * 0.5 ? frac : 1.0 - frac;
+        vec4 glow = glow_meter(p, pos, 2.0 * total) * niri_alpha;
+#if defined(DEBUG_FLAGS)
+        if (niri_tint == 1.0)
+            glow = vec4(0.0, 0.2, 0.0, 0.2) + glow * 0.8;
+#endif
+        gl_FragColor = glow;
+        return;
+    }
 
     // The lit part grows from the bottom center, with an anti-aliased leading edge.
     float lit_len = level * total;

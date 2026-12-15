@@ -637,7 +637,13 @@ pub struct InsertHintPart {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LevelMeter {
     pub off: bool,
+    pub style: LevelMeterStyle,
+    /// Width of the arc style meter.
     pub width: f64,
+    /// Widest the glow gets where the profile is at its maximum.
+    pub glow_width: f64,
+    /// Longest an ink spike reaches out from the glow.
+    pub spike_length: f64,
     /// Color at the bottom of the scale.
     pub low_color: Color,
     /// Color in the upper middle of the scale.
@@ -650,7 +656,10 @@ impl Default for LevelMeter {
     fn default() -> Self {
         Self {
             off: false,
+            style: LevelMeterStyle::Glow,
             width: 4.,
+            glow_width: 12.,
+            spike_length: 40.,
             low_color: Color::from_rgba8_unpremul(0xff, 0xb3, 0xb4, 255),
             high_color: Color::from_rgba8_unpremul(0xf2, 0xc1, 0x4e, 255),
             peak_color: Color::from_rgba8_unpremul(0xe0, 0x30, 0x4a, 255),
@@ -665,9 +674,18 @@ impl MergeWith<LevelMeterPart> for LevelMeter {
             self.off = false;
         }
 
-        merge!((self, part), width);
-        merge_clone!((self, part), low_color, high_color, peak_color);
+        merge!((self, part), width, glow_width, spike_length);
+        merge_clone!((self, part), style, low_color, high_color, peak_color);
     }
+}
+
+#[derive(knuffel::DecodeScalar, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LevelMeterStyle {
+    /// A glow whose width varies along the outline, with ink spikes bursting out of it.
+    #[default]
+    Glow,
+    /// An arc that grows from the bottom center along both sides with the level.
+    Arc,
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
@@ -677,7 +695,13 @@ pub struct LevelMeterPart {
     #[knuffel(child)]
     pub on: bool,
     #[knuffel(child, unwrap(argument))]
+    pub style: Option<LevelMeterStyle>,
+    #[knuffel(child, unwrap(argument))]
     pub width: Option<FloatOrInt<0, 65535>>,
+    #[knuffel(child, unwrap(argument))]
+    pub glow_width: Option<FloatOrInt<0, 256>>,
+    #[knuffel(child, unwrap(argument))]
+    pub spike_length: Option<FloatOrInt<0, 256>>,
     #[knuffel(child)]
     pub low_color: Option<Color>,
     #[knuffel(child)]
@@ -1355,7 +1379,9 @@ mod tests {
             r##"
             layout {
                 level-meter {
+                    style "arc"
                     width 6
+                    glow-width 20
                     peak-color "#ff0000"
                 }
             }
@@ -1365,7 +1391,10 @@ mod tests {
 
         let meter = config.layout.level_meter;
         assert!(!meter.off);
+        assert_eq!(meter.style, LevelMeterStyle::Arc);
         assert_eq!(meter.width, 6.);
+        assert_eq!(meter.glow_width, 20.);
+        assert_eq!(meter.spike_length, LevelMeter::default().spike_length);
         assert_eq!(meter.peak_color, Color::from_rgba8_unpremul(255, 0, 0, 255));
         assert_eq!(meter.low_color, LevelMeter::default().low_color);
 

@@ -1,9 +1,12 @@
 use std::iter::zip;
 
-use niri_config::CornerRadius;
+use niri_config::{CornerRadius, LevelMeterStyle};
+use niri_ipc::BorderSpike;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use crate::render_helpers::level_meter::LevelMeterRenderElement;
+use crate::render_helpers::level_meter::{
+    LevelMeterRenderElement, Visual, PROFILE_LEN, SPIKES_LEN,
+};
 use crate::render_helpers::renderer::NiriRenderer;
 
 /// Level meter around a window, shown while the window's level is above zero.
@@ -44,6 +47,8 @@ impl LevelMeter {
         win_size: Size<f64, Logical>,
         level: f32,
         peak: f32,
+        profile: &[f32],
+        spikes: &[BorderSpike],
         radius: CornerRadius,
         scale: f64,
         alpha: f32,
@@ -57,6 +62,12 @@ impl LevelMeter {
 
         // Everything ends up aligned to physical pixels, like for the focus ring and shadow.
         let width = ceil(self.config.width);
+        let glow_width = ceil(self.config.glow_width);
+        // How far out the meter draws.
+        let reach = match self.config.style {
+            LevelMeterStyle::Arc => width,
+            LevelMeterStyle::Glow => glow_width + ceil(self.config.spike_length),
+        };
         let radius = radius.fit_to(win_size.w as f32, win_size.h as f32);
 
         // Only draw the ring around the window, and the window corners which it rounds.
@@ -90,23 +101,31 @@ impl LevelMeter {
         let inside = window_geo.subtract_rects(corners);
 
         let outer = Rectangle::new(
-            Point::from((-width, -width)),
-            win_size + Size::from((width, width)).upscale(2.),
+            Point::from((-reach, -reach)),
+            win_size + Size::from((reach, reach)).upscale(2.),
         );
         self.rects = outer.subtract_rects(inside);
         self.shaders.resize_with(self.rects.len(), Default::default);
+
+        let visual = Visual {
+            style: self.config.style,
+            width: width as f32,
+            glow_width: glow_width as f32,
+            level,
+            peak,
+            profile: resample_profile(profile, level),
+            spikes: pack_spikes(spikes),
+            low_color: self.config.low_color,
+            high_color: self.config.high_color,
+            peak_color: self.config.peak_color,
+        };
 
         for (shader, rect) in zip(&mut self.shaders, &self.rects) {
             shader.update(
                 rect.size,
                 Rectangle::new(rect.loc.upscale(-1.), win_size),
                 radius,
-                width as f32,
-                level,
-                peak,
-                self.config.low_color,
-                self.config.high_color,
-                self.config.peak_color,
+                visual,
                 scale as f32,
                 alpha,
             );
@@ -135,4 +154,41 @@ impl LevelMeter {
     pub fn is_off(&self) -> bool {
         self.config.off
     }
+}
+
+/// Resamples a profile of any length to the shader's fixed number of values, evenly spaced along
+/// the outline. An empty profile follows the level evenly.
+fn resample_profile(profile: &[f32], level: f32) -> [f32; PROFILE_LEN] {
+    let n = profile.len();
+    if n == 0 {
+        return [level; PROFILE_LEN];
+    }
+    if n == PROFILE_LEN {
+        let mut rv = [0.; PROFILE_LEN];
+        rv.copy_from_slice(profile);
+        return rv;
+    }
+
+    // Linear interpolation around the closed outline.
+    std::array::from_fn(|i| {
+        let pos = i as f32 * n as f32 / PROFILE_LEN as f32;
+        let a = pos.floor() as usize % n;
+        let b = (a + 1) % n;
+        let t = pos.fract();
+        profile[a] * (1. - t) + profile[b] * t
+    })
+}
+
+/// Packs spikes into the shader's fixed number of slots, unused ones fully transparent.
+fn pack_spikes(spikes: &[BorderSpike]) -> [[f32; 4]; SPIKES_LEN] {
+    let mut rv = [[0.; 4]; SPIKES_LEN];
+    for (slot, spike) in zip(&mut rv, spikes) {
+        *slot = [
+            spike.position as f32,
+            spike.length as f32,
+            spike.width as f32,
+            spike.alpha as f32,
+        ];
+    }
+    rv
 }

@@ -934,11 +934,14 @@ pub enum Action {
     },
     /// Set the border level of a window.
     ///
-    /// A window with a level above 0 shows a level meter around it, like a VU meter (see the
-    /// `level-meter` layout option): the lit part grows from the bottom center along both sides
-    /// in proportion to the level, and reaches the top center at 1. The optional peak shows a
-    /// small peak-hold mark. This can be used to visualize a changing per-window value, such as
-    /// the window's audio level.
+    /// A window with a level above 0 shows a level meter around it (see the `level-meter` layout
+    /// option). This can be used to visualize a changing per-window value, such as the window's
+    /// audio level.
+    ///
+    /// With the default "glow" style, the meter is a glow around the window whose width varies
+    /// along the outline following `profile`, with ink `spikes` bursting out of it. With the "arc"
+    /// style, the lit part grows from the bottom center along both sides in proportion to the
+    /// level, and the optional peak shows a small peak-hold mark.
     ///
     /// The level is not persisted: it starts at 0 for new windows and goes away when the window
     /// closes. Set it back to 0 to remove it.
@@ -959,6 +962,20 @@ pub enum Action {
         /// Peak-hold level between 0 and 1, shown as a mark when above the level.
         #[cfg_attr(feature = "clap", arg(long))]
         peak: Option<f64>,
+
+        /// Width of the glow along the window outline, as values between 0 and 1 evenly spaced
+        /// along it, starting at the bottom center and going clockwise.
+        ///
+        /// The glow is interpolated smoothly between the values. If empty, the glow follows the
+        /// level evenly.
+        #[cfg_attr(feature = "clap", arg(skip))]
+        #[serde(default)]
+        profile: Vec<f64>,
+
+        /// Ink spikes bursting out of the window outline.
+        #[cfg_attr(feature = "clap", arg(skip))]
+        #[serde(default)]
+        spikes: Vec<BorderSpike>,
     },
     /// Reload the config file.
     ///
@@ -971,6 +988,22 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         path: Option<String>,
     },
+}
+
+/// An ink spike bursting out of a window's level meter.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BorderSpike {
+    /// Position along the window outline between 0 and 1, starting at the bottom center and
+    /// going clockwise: 0.25 is the middle of the left side, 0.5 the top center and 0.75 the
+    /// middle of the right side.
+    pub position: f64,
+    /// How far the spike reaches out from the window, in logical pixels.
+    pub length: f64,
+    /// Width of the spike at its base, in logical pixels.
+    pub width: f64,
+    /// Opacity between 0 and 1.
+    pub alpha: f64,
 }
 
 /// Change in window or column size.
