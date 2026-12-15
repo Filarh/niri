@@ -96,6 +96,9 @@ void main() {
     vec3 rgb = color.rgb;
     float alpha = src.a;
 
+    // Bristles: noise cells of 1.2 px integrated over about 24 px along the stroke.
+    float bristles = lic(px / 1.2, t, 3.3);
+
     if (levels > 0.0) {
         // Quantize the luminance in a perceptual-ish (gamma 2) space so that gradients become
         // flat patches. The chroma is kept: quantizing channels separately shifts the hue of
@@ -103,15 +106,15 @@ void main() {
         float luma = dot(rgb, LUMA);
         if (luma > 0.0 && alpha > 0.0) {
             float level = sqrt(clamp(luma / alpha, 0.0, 1.0));
+            // Dither the level boundaries with the bristle noise, so that they follow the strokes
+            // like paint layers rather than forming bands.
+            level += (bristles - 0.5) * 0.8 / levels;
             float q = max(floor(level * levels + 0.5) / levels, 0.5 / levels);
             rgb *= q * q * alpha / luma;
         }
     }
 
     if (brush > 0.0) {
-        // Bristles: noise cells of 1.2 px integrated over about 24 px.
-        float bristles = lic(px / 1.2, t, 3.3);
-
         // Paint ridges: noise cells of 5 px integrated over about 40 px, sampled on both sides
         // along the light direction to get the slope.
         vec2 light = vec2(-SQRT_HALF, -SQRT_HALF) * 1.5;
@@ -120,10 +123,11 @@ void main() {
 
         float streak = (bristles - 0.5) * 0.3;
         float relief = (ridge_lit - ridge_shadow) * 0.5;
-        // Fade the texture out in dark areas and where there is no clear stroke direction, so
-        // that flat dark backgrounds stay calm rather than showing a fixed hatch pattern.
+        // Fade the texture out where there is no clear stroke direction (flat color has no flow,
+        // and would show the noise at a fixed angle), and in dark areas, which should stay calm.
         float luma = alpha > 0.0 ? dot(rgb, LUMA) / alpha : 0.0;
-        float strength = smoothstep(0.04, 0.25, luma) * mix(0.35, 1.0, anisotropy);
+        float coherence = smoothstep(0.15, 0.6, anisotropy);
+        float strength = smoothstep(0.04, 0.25, luma) * coherence;
         float paint = brush * strength * (streak + relief);
         // Mostly multiplicative, so that dark areas stay calm, with a small additive part so
         // that the strokes stay visible on low-contrast mid tones.
