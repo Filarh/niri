@@ -153,7 +153,9 @@ use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManag
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
 use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::debug::push_opaque_regions;
+use crate::render_helpers::framebuffer_effect::FramebufferEffectElement;
 use crate::render_helpers::oil::OilOptions;
+use crate::render_helpers::overview_oil::OverviewOil;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -449,6 +451,8 @@ pub struct DndIcon {
 
 pub struct OutputState {
     pub global: GlobalId,
+    /// Oil paint effect over the overview backdrop and workspace cards.
+    pub overview_oil: OverviewOil,
     pub frame_clock: FrameClock,
     pub redraw_state: RedrawState,
     pub on_demand_vrr_enabled: bool,
@@ -2865,6 +2869,7 @@ impl Niri {
         let size = output_size(&output);
         let state = OutputState {
             global,
+            overview_oil: OverviewOil::new(),
             redraw_state: RedrawState::Idle,
             on_demand_vrr_enabled: false,
             unfinished_animations_remain: false,
@@ -4451,6 +4456,25 @@ impl Niri {
 
         mon.render_workspace_shadows(ctx.renderer, &mut |elem| push(elem.into()));
 
+        // Oil paint over the overview backdrop and inside the workspace cards, under the cards
+        // and above the backdrop.
+        if let Some(progress) = mon.overview_clamped_progress() {
+            let oil_config = self.config.borrow().oil;
+            let cards: Vec<_> = mon
+                .workspaces_with_render_geo()
+                .map(|(ws, geo)| (ws.id(), geo))
+                .collect();
+            let output_size = output_size(output);
+            state.overview_oil.render(
+                &oil_config,
+                output_size,
+                output.current_scale().fractional_scale(),
+                &cards,
+                progress,
+                &mut |elem| push(elem.into()),
+            );
+        }
+
         // Then the backdrop.
         push_popups_from_layer!(Layer::Background, true);
         push_normal_from_layer!(Layer::Background, true);
@@ -4641,6 +4665,7 @@ impl Niri {
             }
 
             // Render.
+            crate::render_helpers::oil::next_frame();
             res = backend.render(self, output, target_presentation_time);
 
             // Schedule a frame for a rate-limited oil effect to catch up with its contents.
@@ -6555,5 +6580,6 @@ niri_render_elements! {
         Texture = PrimaryGpuTextureRenderElement,
         // Used for the CPU-rendered panels.
         RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
+        FramebufferEffect = FramebufferEffectElement,
     }
 }

@@ -72,6 +72,9 @@ oil {
     // levels 10
     max-fps 15
     mask-threshold 0.1
+    reveal-ms 300
+    overview-backdrop 0
+    overview-workspaces 0
     noise 0
     saturation 1.1
 }
@@ -441,6 +444,9 @@ oil {
     // levels 10
     max-fps 15
     mask-threshold 0.1
+    reveal-ms 300
+    overview-backdrop 0
+    overview-workspaces 0
     noise 0
     saturation 1.1
 }
@@ -531,6 +537,31 @@ Raise it if faint client-side shadows around a panel get painted.
 ```kdl
 oil {
     mask-threshold 0.1
+}
+```
+
+#### `reveal-ms`
+
+When a surface with the oil paint effect appears, the painting is applied along brush strokes over this many milliseconds, instead of popping in at full strength.
+When the surface itself fades in or out (for example a notification sliding in), the painting follows its opacity stroke by stroke, and while a window opens, it follows the opening animation.
+Set to `0` to disable the painting in on appear.
+
+```kdl
+oil {
+    reveal-ms 300
+}
+```
+
+#### `overview-backdrop` and `overview-workspaces`
+
+Strength of the oil paint effect in the [overview](./Overview.md), from `0` (off) to `1`.
+`overview-backdrop` applies to the backdrop around the workspaces, and `overview-workspaces` to the background visible inside the workspaces, where no windows cover it.
+The painting follows the overview opening and closing, and nothing is computed while the overview is closed.
+
+```kdl
+oil {
+    overview-backdrop 1.0
+    overview-workspaces 0.5
 }
 ```
 

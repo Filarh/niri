@@ -1,4 +1,5 @@
 use core::f64;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use niri_config::utils::MergeWith as _;
@@ -83,6 +84,9 @@ pub struct Tile<W: LayoutElement> {
 
     /// The animation upon opening a window.
     open_animation: Option<OpenAnimation>,
+
+    /// How much of the background effect is painted in, while it's tied to an animation.
+    effect_reveal: Cell<Option<f32>>,
 
     /// The animation of the window resizing.
     resize_animation: Option<ResizeAnimation>,
@@ -201,6 +205,7 @@ impl<W: LayoutElement> Tile<W> {
             floating_preset_width_idx: None,
             floating_preset_height_idx: None,
             open_animation: None,
+            effect_reveal: Cell::new(None),
             resize_animation: None,
             move_x_animation: None,
             move_y_animation: None,
@@ -1311,6 +1316,7 @@ impl<W: LayoutElement> Tile<W> {
             surface_anim_scale,
             radius,
             xray_pos,
+            self.effect_reveal.get(),
             &mut |elem| push(elem.into()),
         );
     }
@@ -1335,6 +1341,18 @@ impl<W: LayoutElement> Tile<W> {
         let mut pushed = false;
         self.window().set_offscreen_data(None);
 
+        // While the tile renders through an offscreen for an animation, the background effect
+        // can't be in it (it needs the real framebuffer behind the tile). Render it separately
+        // underneath instead, painting it in with the animation progress.
+        let effect_reveal = if let Some(open) = &self.open_animation {
+            Some(open.clamped_value() as f32)
+        } else if self.alpha_animation.is_some() {
+            Some(tile_alpha)
+        } else {
+            None
+        };
+        self.effect_reveal.set(effect_reveal);
+
         if let Some(open) = &self.open_animation {
             let mut ctx = ctx.as_gles();
             let mut elements = Vec::new();
@@ -1345,6 +1363,7 @@ impl<W: LayoutElement> Tile<W> {
                 focus_ring,
                 &mut |elem| elements.push(elem),
             );
+            elements.retain(|elem| !matches!(elem, TileRenderElement::BackgroundEffect(_)));
             match open.render(
                 ctx.renderer,
                 &elements,
@@ -1372,6 +1391,7 @@ impl<W: LayoutElement> Tile<W> {
                 focus_ring,
                 &mut |elem| elements.push(elem),
             );
+            elements.retain(|elem| !matches!(elem, TileRenderElement::BackgroundEffect(_)));
             match alpha.offscreen.render(ctx.renderer, scale, &elements) {
                 Ok((elem, _sync, data)) => {
                     let offset = elem.offset();
@@ -1389,6 +1409,13 @@ impl<W: LayoutElement> Tile<W> {
 
         if !pushed {
             self.render_inner(ctx, location, xray_pos, focus_ring, &mut |elem| push(elem));
+        } else if effect_reveal.is_some() {
+            // Only the background effect, underneath the animated tile.
+            self.render_inner(ctx, location, xray_pos, focus_ring, &mut |elem| {
+                if matches!(elem, TileRenderElement::BackgroundEffect(_)) {
+                    push(elem);
+                }
+            });
         }
     }
 

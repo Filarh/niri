@@ -1391,6 +1391,13 @@ impl<W: LayoutElement> Monitor<W> {
         }
     }
 
+    /// Overview open progress from 0 to 1, if the overview is open or animating.
+    pub fn overview_clamped_progress(&self) -> Option<f64> {
+        self.overview_progress
+            .as_ref()
+            .map(|p| p.clamped_value().clamp(0., 1.))
+    }
+
     #[cfg(test)]
     pub(super) fn overview_progress_value(&self) -> Option<f64> {
         self.overview_progress.as_ref().map(|p| p.value())

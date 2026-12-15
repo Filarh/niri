@@ -33,6 +33,38 @@ uniform mat3 geo_to_mask;
 uniform float mask_threshold;
 #endif
 
+#if defined(NIRI_REVEAL)
+// How much of the effect is painted: 0 is nothing, 1 is everything. In between, pixels get
+// painted along brush strokes rather than uniformly fading in.
+uniform float niri_reveal;
+
+float niri_reveal_hash(vec2 p) {
+    p = fract(p * vec2(0.1031, 0.1030));
+    p += dot(p, p.yx + 33.33);
+    return fract((p.x + p.y) * p.x);
+}
+
+float niri_reveal_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = niri_reveal_hash(i);
+    float b = niri_reveal_hash(i + vec2(1.0, 0.0));
+    float c = niri_reveal_hash(i + vec2(0.0, 1.0));
+    float d = niri_reveal_hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float niri_stroke_reveal(float reveal) {
+    // Slanted, elongated strokes in screen space.
+    vec2 p = gl_FragCoord.xy;
+    vec2 q = vec2(p.x * 0.866 + p.y * 0.5, p.y * 0.866 - p.x * 0.5);
+    float n = niri_reveal_noise(vec2(q.x / 40.0, q.y / 6.0)) * 0.7
+        + niri_reveal_noise(q / 9.0) * 0.3;
+    return clamp((reveal * 1.25 - n) / 0.25, 0.0, 1.0);
+}
+#endif
+
 float niri_rounding_alpha(vec2 coords, vec2 size, vec4 corner_radius);
 vec4 postprocess(vec4 color);
 
@@ -61,10 +93,15 @@ void main() {
         color = vec4(0.0);
     } else {
         // Apply where the mask is above the threshold, which keeps faint client-side shadows
-        // around a surface unaffected. The short ramp keeps antialiased edges smooth.
+        // around a surface unaffected. Between the threshold and a bit above it, the effect is
+        // painted in along brush strokes, so that it dissolves stroke by stroke as the surface
+        // fades in or out.
         float mask = texture2D(niri_mask, coords_mask.xy).a;
-        color = color * smoothstep(mask_threshold, mask_threshold + 0.12, mask);
+        float mask_reveal = clamp((mask - mask_threshold) / 0.3, 0.0, 1.0);
+        color = color * niri_stroke_reveal(min(niri_reveal, mask_reveal));
     }
+#elif defined(NIRI_REVEAL)
+    color = color * niri_stroke_reveal(niri_reveal);
 #endif
 
     // Apply final alpha and tint.

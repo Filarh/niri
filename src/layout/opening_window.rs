@@ -44,6 +44,11 @@ impl OpenAnimation {
         self.anim.is_done()
     }
 
+    /// Progress of the animation, from 0 to 1.
+    pub fn clamped_value(&self) -> f64 {
+        self.anim.clamped_value().clamp(0., 1.)
+    }
+
     // We can't depend on view_rect here, because the result of window opening can be snapshot and
     // then rendered elsewhere.
     pub fn render(

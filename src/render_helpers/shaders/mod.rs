@@ -16,8 +16,11 @@ pub struct Shaders {
     pub shadow: Option<ShaderProgram>,
     pub clipped_surface: Option<GlesTexProgram>,
     pub postprocess_and_clip: Option<GlesTexProgram>,
-    /// `postprocess_and_clip` additionally masked by the alpha of the `niri_mask` texture.
+    /// `postprocess_and_clip` additionally masked by the alpha of the `niri_mask` texture, and
+    /// painted in along brush strokes by `niri_reveal`.
     pub postprocess_clip_and_mask: Option<GlesTexProgram>,
+    /// `postprocess_and_clip` painted in along brush strokes by `niri_reveal`.
+    pub postprocess_clip_and_reveal: Option<GlesTexProgram>,
     pub resize: Option<ShaderProgram>,
     pub gradient_fade: Option<GlesTexProgram>,
     pub blur: Option<BlurProgram>,
@@ -134,7 +137,10 @@ impl Shaders {
             .compile_custom_texture_shader(
                 [
                     include_str!("clipped_surface.frag")
-                        .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_MASK"),
+                        .replace(
+                            "//_DEFINES_",
+                            "//_DEFINES_\n#define NIRI_MASK\n#define NIRI_REVEAL",
+                        ),
                     include_str!("rounding_alpha.frag").to_owned(),
                     include_str!("postprocess.frag").to_owned(),
                 ]
@@ -150,10 +156,36 @@ impl Shaders {
                     UniformName::new("niri_mask", UniformType::_1i),
                     UniformName::new("geo_to_mask", UniformType::Matrix3x3),
                     UniformName::new("mask_threshold", UniformType::_1f),
+                    UniformName::new("niri_reveal", UniformType::_1f),
                 ],
             )
             .map_err(|err| {
                 warn!("error compiling postprocess_clip_and_mask shader: {err:?}");
+            })
+            .ok();
+
+        let postprocess_clip_and_reveal = renderer
+            .compile_custom_texture_shader(
+                [
+                    include_str!("clipped_surface.frag")
+                        .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_REVEAL"),
+                    include_str!("rounding_alpha.frag").to_owned(),
+                    include_str!("postprocess.frag").to_owned(),
+                ]
+                .concat(),
+                &[
+                    UniformName::new("niri_scale", UniformType::_1f),
+                    UniformName::new("geo_size", UniformType::_2f),
+                    UniformName::new("corner_radius", UniformType::_4f),
+                    UniformName::new("input_to_geo", UniformType::Matrix3x3),
+                    UniformName::new("noise", UniformType::_1f),
+                    UniformName::new("saturation", UniformType::_1f),
+                    UniformName::new("bg_color", UniformType::_4f),
+                    UniformName::new("niri_reveal", UniformType::_1f),
+                ],
+            )
+            .map_err(|err| {
+                warn!("error compiling postprocess_clip_and_reveal shader: {err:?}");
             })
             .ok();
 
@@ -191,6 +223,7 @@ impl Shaders {
             clipped_surface,
             postprocess_and_clip,
             postprocess_clip_and_mask,
+            postprocess_clip_and_reveal,
             resize,
             gradient_fade,
             blur,

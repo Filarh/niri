@@ -37,6 +37,19 @@ const MAX_DOWNSAMPLE: u8 = 4;
 thread_local! {
     /// When a throttled oil effect needs a frame to catch up with its contents, if any.
     static CATCH_UP_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+
+    /// Sequence number of the frame being rendered, to tell when an effect appears.
+    static FRAME: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Advances the frame sequence number; call once per rendered output frame.
+pub fn next_frame() {
+    FRAME.set(FRAME.get().wrapping_add(1));
+}
+
+/// Sequence number of the frame being rendered.
+pub fn current_frame() -> u64 {
+    FRAME.get()
 }
 
 /// Asks for a frame at `deadline`, so that a throttled oil effect can catch up with its contents
