@@ -44,19 +44,21 @@ float value_noise(vec2 p) {
     return texture2D(noise, (p + 0.5) / 256.0).r;
 }
 
-// Noise integrated along the stroke direction t over 8 * spacing noise cells, in [0, 1].
+// Noise integrated along the stroke direction t over 6 * spacing noise cells, in [0, 1].
 float lic(vec2 p, vec2 t, float spacing) {
     float sum = 0.0;
-    for (int k = -4; k <= 4; k++)
+    for (int k = -3; k <= 3; k++)
         sum += value_noise(p + t * float(k) * spacing);
     // Averaging reduces the contrast, bring it back up.
-    return clamp((sum / 9.0 - 0.5) * 2.8 + 0.5, 0.0, 1.0);
+    return clamp((sum / 7.0 - 0.5) * 2.6 + 0.5, 0.0, 1.0);
 }
 
 void main() {
     vec4 src = texture2D(tex, v_coords);
 
-    vec2 t = texture2D(tfm, v_coords).xy * 2.0 - 1.0;
+    vec3 tf = texture2D(tfm, v_coords).xyz;
+    vec2 t = tf.xy * 2.0 - 1.0;
+    float anisotropy = tf.z;
     float len = length(t);
     t = len > 0.0 ? t / len : vec2(0.0, 1.0);
 
@@ -108,17 +110,21 @@ void main() {
 
     if (brush > 0.0) {
         // Bristles: noise cells of 1.2 px integrated over about 24 px.
-        float bristles = lic(px / 1.2, t, 2.5);
+        float bristles = lic(px / 1.2, t, 3.3);
 
         // Paint ridges: noise cells of 5 px integrated over about 40 px, sampled on both sides
         // along the light direction to get the slope.
         vec2 light = vec2(-SQRT_HALF, -SQRT_HALF) * 1.5;
-        float ridge_lit = lic((px + light) / 5.0, t, 1.0);
-        float ridge_shadow = lic((px - light) / 5.0, t, 1.0);
+        float ridge_lit = lic((px + light) / 5.0, t, 1.33);
+        float ridge_shadow = lic((px - light) / 5.0, t, 1.33);
 
         float streak = (bristles - 0.5) * 0.3;
         float relief = (ridge_lit - ridge_shadow) * 0.5;
-        float paint = brush * (streak + relief);
+        // Fade the texture out in dark areas and where there is no clear stroke direction, so
+        // that flat dark backgrounds stay calm rather than showing a fixed hatch pattern.
+        float luma = alpha > 0.0 ? dot(rgb, LUMA) / alpha : 0.0;
+        float strength = smoothstep(0.04, 0.25, luma) * mix(0.35, 1.0, anisotropy);
+        float paint = brush * strength * (streak + relief);
         // Mostly multiplicative, so that dark areas stay calm, with a small additive part so
         // that the strokes stay visible on low-contrast mid tones.
         rgb = rgb * (1.0 + paint) + paint * 0.08 * alpha;

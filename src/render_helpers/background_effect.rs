@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use glam::{Mat3, Vec2};
@@ -16,7 +17,8 @@ use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::damage::ExtraDamage;
 use crate::render_helpers::effect_buffer::EffectFilter;
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
-use crate::render_helpers::oil::OilOptions;
+use crate::render_helpers::oil;
+use crate::render_helpers::oil::{OilOptions, OilThrottle, OilThrottleFrame};
 use crate::render_helpers::xray::{XrayElement, XrayPos};
 use crate::render_helpers::RenderCtx;
 use crate::utils::region::TransformedRegion;
@@ -35,6 +37,8 @@ pub struct BackgroundEffect {
     blur_config: niri_config::Blur,
     oil_config: niri_config::Oil,
     options: Options,
+    /// Rate limiting of the non-xray oil recompute.
+    oil_throttle: Rc<OilThrottle>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -64,6 +68,8 @@ pub struct EffectMask {
     pub texture: GlesTexture,
     /// Maps coordinates normalized to the clip geometry to mask texture coordinates.
     pub geo_to_mask: Mat3,
+    /// Mask alpha below which the effect is not shown.
+    pub threshold: f32,
 }
 
 /// Where a surface's buffer is, for building an [`EffectMask`].
@@ -80,7 +86,7 @@ struct MaskSource {
 }
 
 impl MaskSource {
-    fn mask_for(&self, clip: Rectangle<f64, Logical>) -> EffectMask {
+    fn mask_for(&self, clip: Rectangle<f64, Logical>, threshold: f32) -> EffectMask {
         // Surface-local logical position -> buffer texture coordinates.
         let k = Vec2::new(
             (self.src.size.w / self.surface.size.w) as f32,
@@ -104,6 +110,7 @@ impl MaskSource {
         EffectMask {
             texture: self.texture.clone(),
             geo_to_mask,
+            threshold,
         }
     }
 }
@@ -181,6 +188,7 @@ impl BackgroundEffect {
             blur_config: niri_config::Blur::default(),
             oil_config: niri_config::Oil::default(),
             options: Options::default(),
+            oil_throttle: Rc::new(OilThrottle::default()),
         }
     }
 
@@ -243,7 +251,7 @@ impl BackgroundEffect {
     }
 
     pub fn render(
-        &self,
+        &mut self,
         ctx: RenderCtx<GlesRenderer>,
         ns: Option<usize>,
         mut params: RenderParams,
@@ -302,7 +310,8 @@ impl BackgroundEffect {
         // transparent parts of a surface (e.g. a hidden dock, or a transparent full-screen layer).
         let mask = if filter == EffectFilter::Oil && params.subregion.is_none() {
             let clip = params.clip.map_or(params.geometry, |(geo, _)| geo);
-            mask_source.map(|source| source.mask_for(clip))
+            let threshold = self.oil_config.mask_threshold as f32;
+            mask_source.map(|source| source.mask_for(clip, threshold))
         } else {
             None
         };
@@ -324,6 +333,24 @@ impl BackgroundEffect {
                 &mut |elem| push(elem.into()),
             );
         } else {
+            // Rate-limit the oil recompute. Once allowed again, damage the effect if a recompute
+            // was skipped, so that it catches up even if nothing else changes.
+            let oil_throttle = (filter == EffectFilter::Oil).then(|| {
+                let may_recompute = self.oil_throttle.may_recompute(self.oil_config.max_fps);
+                if self.oil_throttle.is_pending() {
+                    if may_recompute {
+                        self.nonxray.damage();
+                    } else {
+                        // Keep redrawing until we can catch up.
+                        oil::request_redraw();
+                    }
+                }
+                OilThrottleFrame {
+                    throttle: self.oil_throttle.clone(),
+                    may_recompute,
+                }
+            });
+
             // Render non-xray effect.
             let elem = self.nonxray.render(
                 ns,
@@ -333,6 +360,7 @@ impl BackgroundEffect {
                 noise,
                 saturation,
                 mask,
+                oil_throttle,
             );
             push(elem.into());
         }

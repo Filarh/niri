@@ -30,6 +30,7 @@ uniform mat3 input_to_geo;
 // Mask by the alpha of another texture, e.g. the surface that a background effect is under.
 uniform sampler2D niri_mask;
 uniform mat3 geo_to_mask;
+uniform float mask_threshold;
 #endif
 
 float niri_rounding_alpha(vec2 coords, vec2 size, vec4 corner_radius);
@@ -59,10 +60,10 @@ void main() {
     if (coords_mask.x < 0.0 || 1.0 < coords_mask.x || coords_mask.y < 0.0 || 1.0 < coords_mask.y) {
         color = vec4(0.0);
     } else {
-        // Apply where the mask is mostly opaque. The threshold keeps soft client-side shadows
-        // around a surface unaffected, and the short ramp keeps antialiased edges smooth.
+        // Apply where the mask is above the threshold, which keeps faint client-side shadows
+        // around a surface unaffected. The short ramp keeps antialiased edges smooth.
         float mask = texture2D(niri_mask, coords_mask.xy).a;
-        color = color * smoothstep(0.35, 0.6, mask);
+        color = color * smoothstep(mask_threshold, mask_threshold + 0.12, mask);
     }
 #endif
 

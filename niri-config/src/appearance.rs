@@ -1063,6 +1063,8 @@ pub struct Oil {
     pub downsample: u8,
     pub brush: f64,
     pub levels: u8,
+    pub max_fps: u8,
+    pub mask_threshold: f64,
     pub noise: f64,
     pub saturation: f64,
 }
@@ -1076,6 +1078,8 @@ impl Default for Oil {
             downsample: 2,
             brush: 1.,
             levels: 0,
+            max_fps: 15,
+            mask_threshold: 0.1,
             noise: 0.,
             saturation: 1.1,
         }
@@ -1099,6 +1103,10 @@ pub struct OilPart {
     #[knuffel(child, unwrap(argument))]
     pub levels: Option<u8>,
     #[knuffel(child, unwrap(argument))]
+    pub max_fps: Option<u8>,
+    #[knuffel(child, unwrap(argument))]
+    pub mask_threshold: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
     pub noise: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
     pub saturation: Option<FloatOrInt<0, 1000>>,
@@ -1111,8 +1119,8 @@ impl MergeWith<OilPart> for Oil {
             self.off = false;
         }
 
-        merge_clone!((self, part), radius, downsample, levels);
-        merge!((self, part), sharpness, brush, noise, saturation);
+        merge_clone!((self, part), radius, downsample, levels, max_fps);
+        merge!((self, part), sharpness, brush, mask_threshold, noise, saturation);
     }
 }
 
@@ -1432,6 +1440,8 @@ mod tests {
                 downsample 1
                 brush 0.5
                 levels 8
+                max-fps 0
+                mask-threshold 0.25
                 saturation 1.2
             }
 
@@ -1459,6 +1469,8 @@ mod tests {
                 downsample: 1,
                 brush: 0.5,
                 levels: 8,
+                max_fps: 0,
+                mask_threshold: 0.25,
                 noise: 0.,
                 saturation: 1.2,
             }

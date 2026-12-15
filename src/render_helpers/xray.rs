@@ -366,6 +366,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
                 g,
                 Uniform::new("niri_mask", 1i32),
                 mat3_uniform("geo_to_mask", mask.geo_to_mask),
+                Uniform::new("mask_threshold", mask.threshold),
             ];
 
             bind_mask(frame, mask)?;

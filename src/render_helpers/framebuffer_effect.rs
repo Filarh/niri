@@ -16,7 +16,7 @@ use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::background_effect::{bind_mask, unbind_mask, EffectMask, RenderParams};
 use crate::render_helpers::blur::{Blur, BlurOptions};
-use crate::render_helpers::oil::{Oil, OilOptions};
+use crate::render_helpers::oil::{Oil, OilOptions, OilThrottleFrame};
 use crate::render_helpers::renderer::AsGlesFrame as _;
 use crate::render_helpers::shaders::{mat3_uniform, Shaders};
 use crate::utils::region::TransformedRegion;
@@ -41,6 +41,7 @@ pub struct FramebufferEffectElement {
     noise: f32,
     saturation: f32,
     mask: Option<EffectMask>,
+    oil_throttle: Option<OilThrottleFrame>,
 }
 
 #[derive(Debug)]
@@ -75,6 +76,7 @@ impl FramebufferEffect {
         noise: f32,
         saturation: f32,
         mask: Option<EffectMask>,
+        oil_throttle: Option<OilThrottleFrame>,
     ) -> FramebufferEffectElement {
         let (clip_geo, corner_radius) = params
             .clip
@@ -98,6 +100,7 @@ impl FramebufferEffect {
             noise,
             saturation,
             mask,
+            oil_throttle,
         }
     }
 }
@@ -182,15 +185,16 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             let mut inner = inner.borrow_mut();
             let inner = &mut *inner;
 
-            inner.intermediate = None;
-
             // We want clamp-to-edge behavior for out-of-bounds pixels. However, glBlitFramebuffer
             // seems to skip out-of-bounds pixels, even though my reading of the docs suggests
             // otherwise (we use GL_LINEAR filter). So, clamp dst to the framebuffer bounds
             // ourselves.
             let clamped_dst = match dst.intersection(output_rect) {
                 Some(clamped) => clamped,
-                None => return Ok(()),
+                None => {
+                    inner.intermediate = None;
+                    return Ok(());
+                }
             };
             let clamp_scale = clamped_dst.size.to_f64() / dst.size.to_f64();
 
@@ -222,6 +226,17 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             let size = transform.transform_size(size);
 
             let size = size.to_logical(1).to_buffer(1, Transform::Normal);
+
+            // If the oil recompute is throttled, keep showing the previous result, as long as it
+            // still fits.
+            if let Some(throttle) = &self.oil_throttle {
+                let previous_fits = inner.intermediate.as_ref().is_some_and(|t| t.size() == size);
+                if !throttle.may_recompute && previous_fits {
+                    throttle.throttle.skipped();
+                    return Ok(());
+                }
+            }
+            inner.intermediate = None;
 
             // Recreate framebuffer if needed.
             if inner
@@ -331,7 +346,12 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                 let mut guard = frame.renderer();
                 let renderer = guard.as_mut();
                 match oil.render(renderer, framebuffer, options) {
-                    Ok(oiled) => inner.intermediate = Some(oiled),
+                    Ok(oiled) => {
+                        inner.intermediate = Some(oiled);
+                        if let Some(throttle) = &self.oil_throttle {
+                            throttle.throttle.recomputed();
+                        }
+                    }
                     Err(err) => {
                         warn!("error rendering oil: {err:?}");
                     }
@@ -442,6 +462,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                 g,
                 Uniform::new("niri_mask", 1i32),
                 mat3_uniform("geo_to_mask", mask.geo_to_mask),
+                Uniform::new("mask_threshold", mask.threshold),
             ];
 
             bind_mask(frame, mask)?;
