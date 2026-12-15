@@ -1290,6 +1290,12 @@ mod tests {
                         b: 0.0,
                         a: 1.0,
                     },
+                    level_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
                     active_gradient: Some(
                         Gradient {
                             from: Color {
@@ -1314,6 +1320,7 @@ mod tests {
                     ),
                     inactive_gradient: None,
                     urgent_gradient: None,
+                    level_gradient: None,
                 },
                 border: Border {
                     off: false,
@@ -1336,9 +1343,16 @@ mod tests {
                         b: 0.0,
                         a: 1.0,
                     },
+                    level_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
                     active_gradient: None,
                     inactive_gradient: None,
                     urgent_gradient: None,
+                    level_gradient: None,
                 },
                 shadow: Shadow {
                     on: false,
@@ -1805,9 +1819,11 @@ mod tests {
                         active_color: None,
                         inactive_color: None,
                         urgent_color: None,
+                        level_color: None,
                         active_gradient: None,
                         inactive_gradient: None,
                         urgent_gradient: None,
+                        level_gradient: None,
                     },
                     border: BorderRule {
                         off: false,
@@ -1820,9 +1836,11 @@ mod tests {
                         active_color: None,
                         inactive_color: None,
                         urgent_color: None,
+                        level_color: None,
                         active_gradient: None,
                         inactive_gradient: None,
                         urgent_gradient: None,
+                        level_gradient: None,
                     },
                     shadow: ShadowRule {
                         off: false,

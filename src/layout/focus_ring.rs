@@ -1,6 +1,6 @@
 use std::iter::zip;
 
-use niri_config::{CornerRadius, Gradient, GradientRelativeTo};
+use niri_config::{Color, CornerRadius, Gradient, GradientRelativeTo};
 use smithay::backend::renderer::element::{Element as _, Kind};
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
@@ -61,6 +61,7 @@ impl FocusRing {
         is_active: bool,
         is_border: bool,
         is_urgent: bool,
+        level: f32,
         view_rect: Rectangle<f64, Logical>,
         radius: CornerRadius,
         scale: f64,
@@ -70,7 +71,7 @@ impl FocusRing {
         self.full_size = win_size + Size::from((width, width)).upscale(2.);
         self.is_border = is_border;
 
-        let color = if is_urgent {
+        let mut color = if is_urgent {
             self.config.urgent_color
         } else if is_active {
             self.config.active_color
@@ -78,19 +79,41 @@ impl FocusRing {
             self.config.inactive_color
         };
 
-        for buf in &mut self.buffers {
-            buf.set_color(color);
-        }
-
-        let radius = radius.fit_to(self.full_size.w as f32, self.full_size.h as f32);
-
-        let gradient = if is_urgent {
+        let mut gradient = if is_urgent {
             self.config.urgent_gradient
         } else if is_active {
             self.config.active_gradient
         } else {
             self.config.inactive_gradient
         };
+
+        // Blend towards the level color or gradient proportionally to the level.
+        if level > 0. {
+            let level_gradient = self.config.level_gradient;
+            if gradient.is_some() || level_gradient.is_some() {
+                let base = gradient.unwrap_or_else(|| Gradient::from(color));
+                let target =
+                    level_gradient.unwrap_or_else(|| Gradient::from(self.config.level_color));
+                // Keep the shape of the level gradient if it is set, otherwise of the base one.
+                let shape = if level_gradient.is_some() {
+                    target
+                } else {
+                    base
+                };
+                gradient = Some(Gradient {
+                    from: lerp_color(base.from, target.from, level),
+                    to: lerp_color(base.to, target.to, level),
+                    ..shape
+                });
+            }
+            color = lerp_color(color, self.config.level_color, level);
+        }
+
+        for buf in &mut self.buffers {
+            buf.set_color(color);
+        }
+
+        let radius = radius.fit_to(self.full_size.w as f32, self.full_size.h as f32);
 
         self.use_border_shader = radius != CornerRadius::default() || gradient.is_some();
 
@@ -273,4 +296,11 @@ impl FocusRing {
     pub fn config(&self) -> &niri_config::FocusRing {
         &self.config
     }
+}
+
+/// Linearly interpolates between two colors in premultiplied alpha.
+fn lerp_color(from: Color, to: Color, t: f32) -> Color {
+    let from = from.to_array_premul();
+    let to = to.to_array_premul();
+    Color::from_array_premul(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t))
 }

@@ -88,6 +88,9 @@ pub struct Mapped {
     /// Whether this has an urgent indicator.
     is_urgent: bool,
 
+    /// Level in [0, 1] set through IPC, shown on the border and focus ring.
+    border_level: f32,
+
     /// Whether this window has the keyboard focus.
     is_focused: bool,
 
@@ -286,6 +289,7 @@ impl Mapped {
             needs_frame_callback: false,
             offscreen_data: RefCell::new(None),
             is_urgent: false,
+            border_level: 0.,
             is_focused: false,
             is_active_in_column: true,
             is_floating: false,
@@ -610,6 +614,14 @@ impl Mapped {
 
     pub fn is_urgent(&self) -> bool {
         self.is_urgent
+    }
+
+    /// Sets the border level, returns whether it changed.
+    pub fn set_border_level(&mut self, level: f32) -> bool {
+        let level = level.clamp(0., 1.);
+        let changed = self.border_level != level;
+        self.border_level = level;
+        changed
     }
 }
 
@@ -976,6 +988,10 @@ impl LayoutElement for Mapped {
 
     fn is_urgent(&self) -> bool {
         self.is_urgent
+    }
+
+    fn border_level(&self) -> f32 {
+        self.border_level
     }
 
     fn set_activated(&mut self, active: bool) {

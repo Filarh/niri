@@ -24,9 +24,11 @@ impl GradientArea {
             active_color: Color::from_rgba8_unpremul(255, 255, 255, 128),
             inactive_color: Color::default(),
             urgent_color: Color::default(),
+            level_color: Color::default(),
             active_gradient: None,
             inactive_gradient: None,
             urgent_gradient: None,
+            level_gradient: None,
         });
 
         Self {
@@ -84,6 +86,7 @@ impl TestCase for GradientArea {
             true,
             true,
             false,
+            0.,
             Rectangle::default(),
             CornerRadius::default(),
             1.,

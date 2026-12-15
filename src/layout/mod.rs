@@ -246,6 +246,9 @@ pub trait LayoutElement {
 
     fn is_urgent(&self) -> bool;
 
+    /// Level in [0, 1] by which the border and focus ring blend towards their level color.
+    fn border_level(&self) -> f32;
+
     fn configure_intent(&self) -> ConfigureIntent;
     fn send_pending_configure(&mut self);
 

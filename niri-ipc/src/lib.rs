@@ -932,6 +932,28 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         id: u64,
     },
+    /// Set the border level of a window.
+    ///
+    /// The level makes the window's border and focus ring blend towards their `level-color` (or
+    /// `level-gradient`): 0 shows the regular colors, 1 shows the level colors. This can be used
+    /// to visualize a changing per-window value, such as the window's audio level.
+    ///
+    /// The level is not persisted: it starts at 0 for new windows and goes away when the window
+    /// closes. Set it back to 0 to remove it.
+    #[cfg_attr(
+        feature = "clap",
+        clap(about = "Set the border level of the focused window")
+    )]
+    SetWindowBorderLevel {
+        /// Id of the window whose border level to set.
+        ///
+        /// If `None`, uses the focused window.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: Option<u64>,
+
+        /// Level between 0 and 1.
+        level: f64,
+    },
     /// Reload the config file.
     ///
     /// Can be useful for scripts changing the config file, to avoid waiting the small duration for

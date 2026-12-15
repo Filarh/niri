@@ -235,9 +235,13 @@ pub struct FocusRing {
     pub active_color: Color,
     pub inactive_color: Color,
     pub urgent_color: Color,
+    /// Color that the window's level (set through IPC) blends towards.
+    pub level_color: Color,
     pub active_gradient: Option<Gradient>,
     pub inactive_gradient: Option<Gradient>,
     pub urgent_gradient: Option<Gradient>,
+    /// Gradient that the window's level (set through IPC) blends towards.
+    pub level_gradient: Option<Gradient>,
 }
 
 impl Default for FocusRing {
@@ -248,9 +252,11 @@ impl Default for FocusRing {
             active_color: Color::from_rgba8_unpremul(127, 200, 255, 255),
             inactive_color: Color::from_rgba8_unpremul(80, 80, 80, 255),
             urgent_color: Color::from_rgba8_unpremul(155, 0, 0, 255),
+            level_color: Color::from_rgba8_unpremul(255, 255, 255, 255),
             active_gradient: None,
             inactive_gradient: None,
             urgent_gradient: None,
+            level_gradient: None,
         }
     }
 }
@@ -262,9 +268,13 @@ pub struct Border {
     pub active_color: Color,
     pub inactive_color: Color,
     pub urgent_color: Color,
+    /// Color that the window's level (set through IPC) blends towards.
+    pub level_color: Color,
     pub active_gradient: Option<Gradient>,
     pub inactive_gradient: Option<Gradient>,
     pub urgent_gradient: Option<Gradient>,
+    /// Gradient that the window's level (set through IPC) blends towards.
+    pub level_gradient: Option<Gradient>,
 }
 
 impl Default for Border {
@@ -275,9 +285,11 @@ impl Default for Border {
             active_color: Color::from_rgba8_unpremul(255, 200, 127, 255),
             inactive_color: Color::from_rgba8_unpremul(80, 80, 80, 255),
             urgent_color: Color::from_rgba8_unpremul(155, 0, 0, 255),
+            level_color: Color::from_rgba8_unpremul(255, 255, 255, 255),
             active_gradient: None,
             inactive_gradient: None,
             urgent_gradient: None,
+            level_gradient: None,
         }
     }
 }
@@ -290,9 +302,11 @@ impl From<Border> for FocusRing {
             active_color: value.active_color,
             inactive_color: value.inactive_color,
             urgent_color: value.urgent_color,
+            level_color: value.level_color,
             active_gradient: value.active_gradient,
             inactive_gradient: value.inactive_gradient,
             urgent_gradient: value.urgent_gradient,
+            level_gradient: value.level_gradient,
         }
     }
 }
@@ -305,9 +319,11 @@ impl From<FocusRing> for Border {
             active_color: value.active_color,
             inactive_color: value.inactive_color,
             urgent_color: value.urgent_color,
+            level_color: value.level_color,
             active_gradient: value.active_gradient,
             inactive_gradient: value.inactive_gradient,
             urgent_gradient: value.urgent_gradient,
+            level_gradient: value.level_gradient,
         }
     }
 }
@@ -326,6 +342,7 @@ impl MergeWith<BorderRule> for Border {
             (active_color, active_gradient),
             (inactive_color, inactive_gradient),
             (urgent_color, urgent_gradient),
+            (level_color, level_gradient),
         );
     }
 }
@@ -637,11 +654,15 @@ pub struct BorderRule {
     #[knuffel(child)]
     pub urgent_color: Option<Color>,
     #[knuffel(child)]
+    pub level_color: Option<Color>,
+    #[knuffel(child)]
     pub active_gradient: Option<Gradient>,
     #[knuffel(child)]
     pub inactive_gradient: Option<Gradient>,
     #[knuffel(child)]
     pub urgent_gradient: Option<Gradient>,
+    #[knuffel(child)]
+    pub level_gradient: Option<Gradient>,
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
@@ -691,6 +712,7 @@ impl MergeWith<Self> for BorderRule {
             (active_color, active_gradient),
             (inactive_color, inactive_gradient),
             (urgent_color, urgent_gradient),
+            (level_color, level_gradient),
         );
     }
 }
@@ -1272,6 +1294,55 @@ mod tests {
         )
         "
         );
+    }
+
+    #[test]
+    fn parse_and_merge_level_color() {
+        let config = Config::parse_mem(
+            r##"
+            layout {
+                focus-ring {
+                    level-color "#ff0000"
+                }
+
+                border {
+                    level-gradient from="#00ff00" to="#0000ff" angle=90
+                }
+            }
+
+            window-rule {
+                focus-ring {
+                    level-gradient from="#ffffff" to="#000000"
+                }
+
+                border {
+                    level-color "#0000ff"
+                }
+            }
+            "##,
+        )
+        .unwrap();
+
+        let mut focus_ring = config.layout.focus_ring;
+        let mut border = config.layout.border;
+        assert_eq!(
+            focus_ring.level_color,
+            Color::from_rgba8_unpremul(255, 0, 0, 255)
+        );
+        assert_eq!(border.level_gradient.map(|g| g.angle), Some(90));
+
+        for rule in &config.window_rules {
+            focus_ring.merge_with(&rule.focus_ring);
+            border.merge_with(&rule.border);
+        }
+
+        assert!(focus_ring.level_gradient.is_some());
+        assert_eq!(
+            border.level_color,
+            Color::from_rgba8_unpremul(0, 0, 255, 255)
+        );
+        // Color in a rule overrides the base gradient.
+        assert!(border.level_gradient.is_none());
     }
 
     #[test]
