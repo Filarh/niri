@@ -14,7 +14,9 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
-use crate::render_helpers::background_effect::{bind_mask, unbind_mask, EffectMask, RenderParams};
+use crate::render_helpers::background_effect::{
+    bind_mask, unbind_mask, EffectAppearance, EffectMask, RenderParams,
+};
 use crate::render_helpers::blur::{Blur, BlurOptions};
 use crate::render_helpers::oil::{Oil, OilOptions, OilThrottleFrame};
 use crate::render_helpers::renderer::AsGlesFrame as _;
@@ -42,6 +44,8 @@ pub struct FramebufferEffectElement {
     saturation: f32,
     mask: Option<EffectMask>,
     oil_throttle: Option<OilThrottleFrame>,
+    /// If set, the effect is painted in along brush strokes and blended with this opacity.
+    appearance: Option<EffectAppearance>,
 }
 
 #[derive(Debug)]
@@ -77,6 +81,7 @@ impl FramebufferEffect {
         saturation: f32,
         mask: Option<EffectMask>,
         oil_throttle: Option<OilThrottleFrame>,
+        appearance: Option<EffectAppearance>,
     ) -> FramebufferEffectElement {
         let (clip_geo, corner_radius) = params
             .clip
@@ -101,6 +106,7 @@ impl FramebufferEffect {
             saturation,
             mask,
             oil_throttle,
+            appearance,
         }
     }
 }
@@ -230,7 +236,10 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             // If the oil recompute is throttled, keep showing the previous result, as long as it
             // still fits.
             if let Some(throttle) = &self.oil_throttle {
-                let previous_fits = inner.intermediate.as_ref().is_some_and(|t| t.size() == size);
+                let previous_fits = inner
+                    .intermediate
+                    .as_ref()
+                    .is_some_and(|t| t.size() == size);
                 if let (Some(next), true) = (throttle.next_recompute, previous_fits) {
                     throttle.throttle.skipped(next);
                     return Ok(());
@@ -441,6 +450,9 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             clamped_dst.size.to_f64().upscale(dst_to_src).to_logical(1.),
         );
 
+        let alpha = self.appearance.map_or(1., |a| a.alpha);
+        let reveal = self.appearance.map_or(1., |a| a.reveal);
+
         if let Some(mask) = &self.mask {
             let program = Shaders::get_from_frame(frame)
                 .postprocess_clip_and_mask
@@ -463,6 +475,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                 Uniform::new("niri_mask", 1i32),
                 mat3_uniform("geo_to_mask", mask.geo_to_mask),
                 Uniform::new("mask_threshold", mask.threshold),
+                Uniform::new("niri_reveal", reveal),
             ];
 
             bind_mask(frame, mask)?;
@@ -474,12 +487,34 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                 &[],
                 // The intermediate texture has the same transform as the frame.
                 frame.transformation().invert(),
-                1.,
+                alpha,
                 Some(&program),
                 &uniforms,
             );
             unbind_mask(frame)?;
             return res;
+        }
+
+        if self.appearance.is_some() {
+            let program = Shaders::get_from_frame(frame)
+                .postprocess_clip_and_reveal
+                .clone();
+            if let Some(program) = program {
+                let [a, b, c, d, e, f, g] = self.compute_uniforms(crop, frame.transformation());
+                let uniforms = [a, b, c, d, e, f, g, Uniform::new("niri_reveal", reveal)];
+                return frame.render_texture_from_to(
+                    texture,
+                    Rectangle::from_size(texture.size().to_f64()),
+                    clamped_dst,
+                    damage,
+                    &[],
+                    // The intermediate texture has the same transform as the frame.
+                    frame.transformation().invert(),
+                    alpha,
+                    Some(&program),
+                    &uniforms,
+                );
+            }
         }
 
         let program = Shaders::get_from_frame(frame).postprocess_and_clip.clone();
@@ -496,7 +531,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             &[],
             // The intermediate texture has the same transform as the frame.
             frame.transformation().invert(),
-            1.,
+            alpha,
             program.as_ref(),
             uniforms,
         )

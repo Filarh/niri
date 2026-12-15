@@ -1,5 +1,6 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use glam::{Mat3, Vec2};
 use niri_config::CornerRadius;
@@ -17,10 +18,9 @@ use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::damage::ExtraDamage;
 use crate::render_helpers::effect_buffer::EffectFilter;
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
-use crate::render_helpers::oil;
 use crate::render_helpers::oil::{OilOptions, OilThrottle, OilThrottleFrame};
 use crate::render_helpers::xray::{XrayElement, XrayPos};
-use crate::render_helpers::RenderCtx;
+use crate::render_helpers::{oil, RenderCtx};
 use crate::utils::region::TransformedRegion;
 use crate::utils::surface_geo;
 
@@ -39,12 +39,22 @@ pub struct BackgroundEffect {
     options: Options,
     /// Rate limiting of the non-xray oil recompute.
     oil_throttle: Rc<OilThrottle>,
+    /// When the oil effect started painting in.
+    reveal_since: Option<Instant>,
+    /// Frame sequence number when the oil effect was last rendered.
+    reveal_last_frame: u64,
+    /// Appearance of the oil effect in the last rendered frame.
+    last_appearance: EffectAppearance,
 }
+
+/// If an effect wasn't rendered for this many frames, it paints in again when it reappears.
+const REVEAL_FRAME_GAP: u64 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Options {
     pub blur: bool,
     pub oil: bool,
+    pub oil_strength: Option<f64>,
     pub xray: bool,
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
@@ -57,6 +67,34 @@ impl Options {
             || self.oil
             || self.noise.is_some_and(|x| x > 0.)
             || self.saturation.is_some_and(|x| x != 1.)
+    }
+}
+
+/// A non-xray oil paint effect kept in a render snapshot, e.g. for a closing window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnapshotOil {
+    pub options: OilOptions,
+    pub max_fps: u8,
+    pub radius: CornerRadius,
+    pub noise: f32,
+    pub saturation: f32,
+}
+
+/// How much of an effect is shown, for painting it in and out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EffectAppearance {
+    /// How much of the effect is painted in, along brush strokes: 0 is nothing, 1 is everything.
+    pub reveal: f32,
+    /// Opacity of the effect over the unaffected background.
+    pub alpha: f32,
+}
+
+impl Default for EffectAppearance {
+    fn default() -> Self {
+        Self {
+            reveal: 1.,
+            alpha: 1.,
+        }
     }
 }
 
@@ -189,6 +227,9 @@ impl BackgroundEffect {
             oil_config: niri_config::Oil::default(),
             options: Options::default(),
             oil_throttle: Rc::new(OilThrottle::default()),
+            reveal_since: None,
+            reveal_last_frame: 0,
+            last_appearance: EffectAppearance::default(),
         }
     }
 
@@ -225,6 +266,7 @@ impl BackgroundEffect {
         let mut options = Options {
             blur,
             oil: effect.oil == Some(true),
+            oil_strength: effect.oil_strength,
             xray: effect.xray == Some(true),
             noise: effect.noise,
             saturation: effect.saturation,
@@ -250,6 +292,49 @@ impl BackgroundEffect {
         self.options.is_visible()
     }
 
+    /// Computes how much of the oil effect is painted in.
+    ///
+    /// The effect paints in along brush strokes over `reveal-ms` when it appears, and follows
+    /// `reveal_override` (e.g. a window opening animation or the overview progress) if given.
+    fn oil_appearance(&mut self, reveal_override: Option<f32>) -> EffectAppearance {
+        let now = Instant::now();
+        let frame = oil::current_frame();
+
+        // Paint in again if the effect wasn't shown in the last few frames.
+        if self.reveal_since.is_none()
+            || frame.wrapping_sub(self.reveal_last_frame) > REVEAL_FRAME_GAP
+        {
+            self.reveal_since = Some(now);
+        }
+        self.reveal_last_frame = frame;
+
+        let mut reveal = 1.;
+        let duration = Duration::from_millis(u64::from(self.oil_config.reveal_ms));
+        if let Some(since) = self.reveal_since {
+            if !duration.is_zero() {
+                let t = (now - since).as_secs_f32() / duration.as_secs_f32();
+                if t < 1. {
+                    // Ease out cubic.
+                    reveal = 1. - (1. - t).powi(3);
+                    // Keep frames coming until fully painted in.
+                    oil::request_catch_up(now + Duration::from_millis(16));
+                }
+            }
+        }
+        if let Some(reveal_override) = reveal_override {
+            reveal = f32::min(reveal, reveal_override.clamp(0., 1.));
+        }
+
+        let appearance = EffectAppearance { reveal, alpha: 1. };
+        if appearance != self.last_appearance {
+            self.last_appearance = appearance;
+            self.damage.damage_all();
+            self.nonxray.damage();
+        }
+        appearance
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         ctx: RenderCtx<GlesRenderer>,
@@ -257,6 +342,7 @@ impl BackgroundEffect {
         mut params: RenderParams,
         xray_pos: XrayPos,
         mask_source: Option<&MaskSource>,
+        reveal_override: Option<f32>,
         push: &mut dyn FnMut(BackgroundEffectElement),
     ) {
         if !self.is_visible() {
@@ -267,8 +353,6 @@ impl BackgroundEffect {
             clip.1 = self.corner_radius;
         }
         params.fit_clip_radius();
-
-        let damage = self.damage.render(params.geometry);
 
         // Oil takes precedence over blur. Surfaces smaller than the filter kernel can't hold a
         // meaningful painting (e.g. the sliver of a hidden dock), so they get no oil.
@@ -284,8 +368,15 @@ impl BackgroundEffect {
             // Oil was the only requested effect.
             return;
         }
+        let appearance = oil.then(|| self.oil_appearance(reveal_override));
+        let damage = self.damage.render(params.geometry);
+
         let blur = self.options.blur && !self.blur_config.off && !oil;
-        let oil_options = oil.then_some(OilOptions::from(self.oil_config));
+        let oil_options = oil.then(|| {
+            let mut options = OilOptions::from(self.oil_config);
+            options.stroke = self.options.oil_strength.unwrap_or(1.);
+            options
+        });
         let blur_options = blur.then_some(BlurOptions::from(self.blur_config));
         let filter = if oil {
             EffectFilter::Oil
@@ -305,10 +396,11 @@ impl BackgroundEffect {
         let noise = self.options.noise.unwrap_or(noise) as f32;
         let saturation = self.options.saturation.unwrap_or(saturation) as f32;
 
-        // The oil effect is masked by the surface's own alpha, unless the surface requested an
-        // explicit effect region: it is very visible, so it must not show through the fully
-        // transparent parts of a surface (e.g. a hidden dock, or a transparent full-screen layer).
-        let mask = if filter == EffectFilter::Oil && params.subregion.is_none() {
+        // The oil effect is masked by the surface's own alpha (within the effect region if the
+        // surface requested one): it is very visible, so it must not show through the fully
+        // transparent parts of a surface (e.g. a hidden dock, a transparent full-screen layer, or
+        // the margins around a rounded notification card).
+        let mask = if filter == EffectFilter::Oil {
             let clip = params.clip.map_or(params.geometry, |(geo, _)| geo);
             let threshold = self.oil_config.mask_threshold as f32;
             mask_source.map(|source| source.mask_for(clip, threshold))
@@ -330,6 +422,7 @@ impl BackgroundEffect {
                 noise,
                 saturation,
                 mask,
+                appearance,
                 &mut |elem| push(elem.into()),
             );
         } else {
@@ -360,6 +453,7 @@ impl BackgroundEffect {
                 saturation,
                 mask,
                 oil_throttle,
+                appearance,
             );
             push(elem.into());
         }
@@ -497,6 +591,7 @@ pub fn render_for_tile(
     effect: niri_config::BackgroundEffect,
     should_block_out: bool,
     xray_pos: XrayPos,
+    reveal_override: Option<f32>,
     push: &mut dyn FnMut(BackgroundEffectElement),
 ) {
     with_states(surface, |states| {
@@ -537,6 +632,14 @@ pub fn render_for_tile(
         );
 
         let xray_pos = xray_pos.offset(params.geometry.loc - geometry.loc);
-        background_effect.render(ctx, ns, params, xray_pos, mask_source.as_ref(), push);
+        background_effect.render(
+            ctx,
+            ns,
+            params,
+            xray_pos,
+            mask_source.as_ref(),
+            reveal_override,
+            push,
+        );
     });
 }

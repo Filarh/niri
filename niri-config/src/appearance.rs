@@ -1140,6 +1140,9 @@ pub struct Oil {
     pub levels: u8,
     pub max_fps: u8,
     pub mask_threshold: f64,
+    pub reveal_ms: u16,
+    pub overview_backdrop: f64,
+    pub overview_workspaces: f64,
     pub noise: f64,
     pub saturation: f64,
 }
@@ -1155,6 +1158,9 @@ impl Default for Oil {
             levels: 0,
             max_fps: 15,
             mask_threshold: 0.1,
+            reveal_ms: 300,
+            overview_backdrop: 0.,
+            overview_workspaces: 0.,
             noise: 0.,
             saturation: 1.1,
         }
@@ -1182,6 +1188,12 @@ pub struct OilPart {
     #[knuffel(child, unwrap(argument))]
     pub mask_threshold: Option<FloatOrInt<0, 1>>,
     #[knuffel(child, unwrap(argument))]
+    pub reveal_ms: Option<u16>,
+    #[knuffel(child, unwrap(argument))]
+    pub overview_backdrop: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
+    pub overview_workspaces: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
     pub noise: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
     pub saturation: Option<FloatOrInt<0, 1000>>,
@@ -1194,8 +1206,17 @@ impl MergeWith<OilPart> for Oil {
             self.off = false;
         }
 
-        merge_clone!((self, part), radius, downsample, levels, max_fps);
-        merge!((self, part), sharpness, brush, mask_threshold, noise, saturation);
+        merge_clone!((self, part), radius, downsample, levels, max_fps, reveal_ms);
+        merge!(
+            (self, part),
+            sharpness,
+            brush,
+            mask_threshold,
+            overview_backdrop,
+            overview_workspaces,
+            noise,
+            saturation
+        );
     }
 }
 
@@ -1207,6 +1228,8 @@ pub struct BackgroundEffectRule {
     pub blur: Option<bool>,
     #[knuffel(child, unwrap(argument))]
     pub oil: Option<bool>,
+    #[knuffel(child, unwrap(argument))]
+    pub oil_strength: Option<FloatOrInt<0, 4>>,
     #[knuffel(child, unwrap(argument))]
     pub noise: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
@@ -1239,6 +1262,10 @@ pub struct BackgroundEffect {
     /// - `Some(true)`: always oil paint
     pub oil: Option<bool>,
 
+    /// Length of the oil paint strokes relative to the global setting: higher values give
+    /// longer, more painterly strokes.
+    pub oil_strength: Option<f64>,
+
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
 }
@@ -1246,6 +1273,10 @@ pub struct BackgroundEffect {
 impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
     fn merge_with(&mut self, part: &BackgroundEffectRule) {
         merge_clone_opt!((self, part), xray, blur, oil);
+
+        if let Some(x) = part.oil_strength {
+            self.oil_strength = Some(x.0);
+        }
 
         if let Some(x) = part.noise {
             self.noise = Some(x.0);
@@ -1599,12 +1630,16 @@ mod tests {
                 levels 8
                 max-fps 0
                 mask-threshold 0.25
+                reveal-ms 0
+                overview-backdrop 2
+                overview-workspaces 0.5
                 saturation 1.2
             }
 
             window-rule {
                 background-effect {
                     oil true
+                    oil-strength 1.5
                 }
             }
 
@@ -1628,6 +1663,9 @@ mod tests {
                 levels: 8,
                 max_fps: 0,
                 mask_threshold: 0.25,
+                reveal_ms: 0,
+                overview_backdrop: 2.,
+                overview_workspaces: 0.5,
                 noise: 0.,
                 saturation: 1.2,
             }
@@ -1642,6 +1680,7 @@ mod tests {
             BackgroundEffect {
                 xray: Some(false),
                 oil: Some(true),
+                oil_strength: Some(1.5),
                 ..Default::default()
             }
         );

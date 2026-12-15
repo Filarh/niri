@@ -17,6 +17,7 @@ use super::{
 };
 use crate::animation::{Animation, Clock};
 use crate::niri_render_elements;
+use crate::render_helpers::framebuffer_effect::FramebufferEffectElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
@@ -73,6 +74,7 @@ niri_render_elements! {
     FloatingSpaceRenderElement<R> => {
         Tile = TileRenderElement<R>,
         ClosingWindow = ClosingWindowRenderElement,
+        ClosingWindowOil = FramebufferEffectElement,
     }
 }
 
@@ -1071,6 +1073,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
         for closing in self.closing_windows.iter().rev() {
             let elem = closing.render(ctx.as_gles(), view_rect, scale);
             push(elem.into());
+            if let Some(elem) = closing.render_oil(view_rect, scale) {
+                push(elem.into());
+            }
         }
 
         let active = self.active_window_id.clone();

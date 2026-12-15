@@ -14,7 +14,9 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
-use crate::render_helpers::background_effect::{bind_mask, unbind_mask, EffectMask, RenderParams};
+use crate::render_helpers::background_effect::{
+    bind_mask, unbind_mask, EffectAppearance, EffectMask, RenderParams,
+};
 use crate::render_helpers::effect_buffer::{EffectBuffer, EffectFilter};
 use crate::render_helpers::renderer::AsGlesFrame as _;
 use crate::render_helpers::shaders::{mat3_uniform, Shaders};
@@ -82,6 +84,7 @@ pub struct XrayElement {
     bg_color: Color32F,
     program: Option<GlesTexProgram>,
     mask: Option<EffectMask>,
+    appearance: Option<EffectAppearance>,
 }
 
 impl Xray {
@@ -104,11 +107,14 @@ impl Xray {
         noise: f32,
         saturation: f32,
         mask: Option<EffectMask>,
+        appearance: Option<EffectAppearance>,
         push: &mut dyn FnMut(XrayElement),
     ) {
         let shaders = Shaders::get(ctx.renderer);
         let program = if mask.is_some() {
             shaders.postprocess_clip_and_mask.clone()
+        } else if appearance.is_some() {
+            shaders.postprocess_clip_and_reveal.clone()
         } else {
             shaders.postprocess_and_clip.clone()
         };
@@ -210,6 +216,7 @@ impl Xray {
                     bg_color: *bg_color,
                     program: program.clone(),
                     mask: mask.clone(),
+                    appearance,
                 };
                 push(elem);
             }
@@ -261,6 +268,7 @@ impl Xray {
                 bg_color: self.backdrop_color,
                 program: program.clone(),
                 mask: mask.clone(),
+                appearance,
             };
             push(elem);
         }
@@ -367,6 +375,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
                 Uniform::new("niri_mask", 1i32),
                 mat3_uniform("geo_to_mask", mask.geo_to_mask),
                 Uniform::new("mask_threshold", mask.threshold),
+                Uniform::new("niri_reveal", self.appearance.map_or(1., |a| a.reveal)),
             ];
 
             bind_mask(frame, mask)?;
@@ -378,12 +387,38 @@ impl RenderElement<GlesRenderer> for XrayElement {
                 // FIXME: opaque regions need to be filtered like damage.
                 &[],
                 Transform::Normal,
-                1.,
+                self.appearance.map_or(1., |a| a.alpha),
                 Some(program),
                 &uniforms,
             );
             unbind_mask(frame)?;
             return res;
+        }
+
+        if let (Some(appearance), Some(program)) = (self.appearance, &self.program) {
+            let [a, b, c, d, e, f, g] = self.compute_uniforms();
+            let uniforms = [
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                g,
+                Uniform::new("niri_reveal", appearance.reveal),
+            ];
+            return frame.render_texture_from_to(
+                &texture,
+                src,
+                dst,
+                damage,
+                // FIXME: opaque regions need to be filtered like damage.
+                &[],
+                Transform::Normal,
+                appearance.alpha,
+                Some(program),
+                &uniforms,
+            );
         }
 
         let uniforms = self.program.is_some().then(|| self.compute_uniforms());

@@ -257,6 +257,7 @@ impl MappedLayer {
             self.rules.background_effect,
             should_block_out,
             xray_pos,
+            None,
             &mut |elem| push(elem.into()),
         );
     }
@@ -327,6 +328,7 @@ impl MappedLayer {
                 effect,
                 false,
                 xray_pos,
+                None,
                 &mut |elem| push(elem.into()),
             );
         }

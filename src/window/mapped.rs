@@ -446,6 +446,7 @@ impl Mapped {
             blocked_out_contents,
             block_out_from: self.rules().block_out_from,
             size,
+            oil: None,
             texture: Default::default(),
             texture_with_blocked_out_bg: Default::default(),
             blocked_out_texture: Default::default(),
@@ -756,6 +757,7 @@ impl LayoutElement for Mapped {
                 effect,
                 false,
                 xray_pos,
+                None,
                 &mut |elem| push(elem.into()),
             );
         }
@@ -770,6 +772,7 @@ impl LayoutElement for Mapped {
         surface_anim_scale: Scale<f64>,
         radius: CornerRadius,
         xray_pos: XrayPos,
+        reveal: Option<f32>,
         push: &mut dyn FnMut(BackgroundEffectElement),
     ) {
         let should_block_out = ctx.target.should_block_out(self.rules.block_out_from);
@@ -788,6 +791,7 @@ impl LayoutElement for Mapped {
             self.rules.background_effect,
             should_block_out,
             xray_pos,
+            reveal,
             push,
         );
     }
