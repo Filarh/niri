@@ -15,7 +15,9 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use crate::layout::workspace::WorkspaceId;
 use crate::render_helpers::background_effect::{EffectAppearance, RenderParams};
-use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
+use crate::render_helpers::framebuffer_effect::{
+    FramebufferEffect, FramebufferEffectElement, CROSSFADE,
+};
 use crate::render_helpers::oil::{self, OilOptions, OilThrottle, OilThrottleFrame};
 use crate::utils::region::TransformedRegion;
 
@@ -41,6 +43,8 @@ struct Effect {
     effect: FramebufferEffect,
     throttle: Rc<OilThrottle>,
     last_appearance: Option<EffectAppearance>,
+    /// When the overview stopped animating, to keep repainting while the result crossfades.
+    settled_at: Option<Instant>,
 }
 
 impl Effect {
@@ -49,6 +53,7 @@ impl Effect {
             effect: FramebufferEffect::new(),
             throttle: Rc::new(OilThrottle::default()),
             last_appearance: None,
+            settled_at: None,
         }
     }
 
@@ -70,6 +75,18 @@ impl Effect {
         // While the overview animates, the backdrop behind the cards doesn't change, so keep
         // the last result (scaled to the current size) instead of recomputing every frame. Once
         // the overview settles, the skipped recompute catches up at full quality.
+        // After the animation, the scaled result gets recomputed and crossfades into the fresh
+        // one; keep repainting until that's done.
+        if animating {
+            self.settled_at = None;
+        } else {
+            let settled_at = *self.settled_at.get_or_insert_with(Instant::now);
+            if settled_at.elapsed() < CROSSFADE * 2 {
+                self.effect.damage();
+                oil::request_catch_up(Instant::now() + Duration::from_millis(16));
+            }
+        }
+
         let throttle = if animating {
             OilThrottleFrame {
                 throttle: self.throttle.clone(),
