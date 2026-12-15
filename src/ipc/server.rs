@@ -482,6 +482,12 @@ fn validate_action(action: &Action) -> Result<(), String> {
         }
     }
 
+    if let Action::SetWindowBorderLevel { level, .. } = action {
+        if !(0. ..=1.).contains(level) {
+            return Err(format!("level must be between 0 and 1: {level}"));
+        }
+    }
+
     Ok(())
 }
 

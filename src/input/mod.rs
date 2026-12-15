@@ -652,8 +652,12 @@ impl State {
             return;
         }
 
-        if let Some(touch) = self.niri.seat.get_touch() {
-            touch.cancel(self);
+        // Setting the border level is a frequent, purely visual change coming from IPC; it
+        // shouldn't interrupt touch interactions.
+        if !matches!(action, Action::SetWindowBorderLevel { .. }) {
+            if let Some(touch) = self.niri.seat.get_touch() {
+                touch.cancel(self);
+            }
         }
 
         match action {
@@ -2292,6 +2296,20 @@ impl State {
                     window.set_urgent(false);
                 }
                 self.niri.queue_redraw_all();
+            }
+            Action::SetWindowBorderLevel { id, level } => {
+                let id = id.or_else(|| self.niri.layout.focus().map(|mapped| mapped.id().get()));
+                if let Some(id) = id {
+                    let mut redraw_output = None;
+                    self.niri.layout.with_windows_mut(|mapped, output| {
+                        if mapped.id().get() == id && mapped.set_border_level(level as f32) {
+                            redraw_output = output.cloned();
+                        }
+                    });
+                    if let Some(output) = redraw_output {
+                        self.niri.queue_redraw(&output);
+                    }
+                }
             }
             Action::LoadConfigFile(path) => {
                 if let Some(watcher) = &self.niri.config_file_watcher {

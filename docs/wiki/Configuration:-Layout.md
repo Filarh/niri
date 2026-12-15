@@ -34,9 +34,11 @@ layout {
         active-color "#7fc8ff"
         inactive-color "#505050"
         urgent-color "#9b0000"
+        // level-color "#ffffff"
         // active-gradient from="#80c8ff" to="#bbddff" angle=45
         // inactive-gradient from="#505050" to="#808080" angle=45 relative-to="workspace-view"
         // urgent-gradient from="#800" to="#a33" angle=45
+        // level-gradient from="#80ffc8" to="#ffffff" angle=45
     }
 
     border {
@@ -46,9 +48,11 @@ layout {
         active-color "#ffc87f"
         inactive-color "#505050"
         urgent-color "#9b0000"
+        // level-color "#ffffff"
         // active-gradient from="#ffbb66" to="#ffc880" angle=45 relative-to="workspace-view"
         // inactive-gradient from="#505050" to="#808080" angle=45 relative-to="workspace-view" in="srgb-linear"
         // urgent-gradient from="#800" to="#a33" angle=45
+        // level-gradient from="#80ffc8" to="#ffffff" angle=45
     }
 
     shadow {
@@ -378,6 +382,41 @@ layout {
     }
 }
 ```
+
+#### Level color
+
+<sup>Since: next release</sup>
+
+Every window has a *border level* between 0 and 1, which can be set through IPC with the `SetWindowBorderLevel` action (`niri msg action set-window-border-level`).
+The focus ring and border of a window blend from their regular color towards `level-color` (or `level-gradient`, which takes precedence) proportionally to its level.
+At level 0 (the default) they look as usual, and at level 1 they show the level color entirely.
+The blending applies on top of the active, inactive and urgent colors.
+
+This lets external tools visualize a changing per-window value, such as the window's audio level.
+The level is not saved anywhere: it starts at 0 for new windows and goes away when the window closes.
+
+```kdl
+layout {
+    focus-ring {
+        level-color "#ffffff"
+    }
+
+    border {
+        level-gradient from="#80ffc8" to="#ffffff" angle=45
+    }
+}
+```
+
+```sh
+# Set the border level of the window with id 12.
+niri msg action set-window-border-level --id 12 0.75
+
+# Remove it.
+niri msg action set-window-border-level --id 12 0
+```
+
+The level only changes the colors and does nothing if the focus ring and border are both off.
+To make it visible on windows other than the focused one, enable the border.
 
 ### `shadow`
 
