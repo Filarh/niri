@@ -80,6 +80,8 @@ pub struct Monitor<W: LayoutElement> {
     pub(super) overview_open: bool,
     /// Progress of the overview zoom animation, 1 is fully in overview.
     overview_progress: Option<OverviewProgress>,
+    /// Whether the top layer is revealed over a fullscreen window (fullscreen-reveal).
+    top_layer_revealed: bool,
     /// Clock for driving animations.
     pub(super) clock: Clock,
     /// Configurable properties of the layout as received from the parent layout.
@@ -341,6 +343,7 @@ impl<W: LayoutElement> Monitor<W> {
             insert_hint_render_loc: None,
             overview_open: false,
             overview_progress: None,
+            top_layer_revealed: false,
             workspace_switch: None,
             clock,
             base_options,
@@ -1641,6 +1644,11 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     pub fn render_above_top_layer(&self) -> bool {
+        !self.top_layer_revealed && self.has_fullscreen_above_top_layer()
+    }
+
+    /// Whether a fullscreen window covers the top layer, regardless of fullscreen-reveal.
+    pub fn has_fullscreen_above_top_layer(&self) -> bool {
         // Render above the top layer only if the view is stationary.
         if self.workspace_switch.is_some() || self.overview_progress.is_some() {
             return false;
@@ -1648,6 +1656,11 @@ impl<W: LayoutElement> Monitor<W> {
 
         let ws = &self.workspaces[self.active_workspace_idx];
         ws.render_above_top_layer()
+    }
+
+    /// Reveals the top layer over a fullscreen window.
+    pub fn set_top_layer_revealed(&mut self, revealed: bool) {
+        self.top_layer_revealed = revealed;
     }
 
     pub fn render_insert_hint_between_workspaces<R: NiriRenderer>(

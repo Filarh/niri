@@ -87,7 +87,8 @@ impl ClosingSurface {
         )
         .context("error rendering surface to texture")?;
 
-        let buffer = TextureBuffer::from_texture(renderer, texture, scale, Transform::Normal, vec![]);
+        let buffer =
+            TextureBuffer::from_texture(renderer, texture, scale, Transform::Normal, vec![]);
         let location = location + geo.loc.to_f64().to_logical(scale);
 
         Ok(Self {
@@ -114,11 +115,7 @@ impl ClosingSurface {
     }
 
     /// Renders the fading snapshot and, underneath it, the dissolving oil.
-    pub fn render(
-        &self,
-        scale: f64,
-        push: &mut dyn FnMut(ClosingSurfaceRenderElement),
-    ) {
+    pub fn render(&self, scale: f64, push: &mut dyn FnMut(ClosingSurfaceRenderElement)) {
         let t = self.progress();
         if t >= 1. {
             return;

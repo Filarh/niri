@@ -424,6 +424,40 @@ blur {
 }
 ```
 
+### `fullscreen-reveal`
+
+<sup>Since: next release</sup>
+
+Reveals controls over a fullscreen window when the pointer rests at the top edge of the screen, similar to fullscreen apps on macOS.
+A small pill with buttons to exit fullscreen and to close the window slides in under the top edge, and the top layer-shell layer (for example, your bar) is shown over the fullscreen window, so that you can reach it.
+Moving the pointer away hides them again after a moment.
+
+This is useful for apps that don't show their own controls in fullscreen.
+
+```kdl
+fullscreen-reveal {
+    on
+    delay-ms 400
+    hide-delay-ms 1000
+    controls true
+    reveal-top-layer true
+    oil true
+    exit-label "Exit fullscreen"
+    close-label "Close"
+    background-color "#1e1e1ecc"
+    text-color "#ffffff"
+}
+```
+
+- `on`: enables the feature, which is off by default.
+- `delay-ms`: how long the pointer has to rest at the top edge before revealing.
+- `hide-delay-ms`: how long after the pointer leaves the revealed area before hiding.
+- `controls`: whether to show the pill with the buttons.
+- `reveal-top-layer`: whether to show the top layer over the fullscreen window.
+- `oil`: whether to paint the background behind the pill with the [oil paint effect](#oil).
+- `exit-label`, `close-label`: the button labels.
+- `background-color`, `text-color`: the colors of the pill.
+
 ### `oil`
 
 <sup>Since: next release</sup>

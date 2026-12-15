@@ -152,6 +152,87 @@ impl MergeWith<OverviewPart> for Overview {
     }
 }
 
+/// Revealing controls over fullscreen windows when the pointer rests at the top edge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FullscreenReveal {
+    pub on: bool,
+    pub delay_ms: u16,
+    pub hide_delay_ms: u16,
+    pub controls: bool,
+    pub reveal_top_layer: bool,
+    pub oil: bool,
+    pub exit_label: String,
+    pub close_label: String,
+    pub background_color: Color,
+    pub text_color: Color,
+}
+
+impl Default for FullscreenReveal {
+    fn default() -> Self {
+        Self {
+            on: false,
+            delay_ms: 400,
+            hide_delay_ms: 1000,
+            controls: true,
+            reveal_top_layer: true,
+            oil: true,
+            exit_label: String::from("Exit fullscreen"),
+            close_label: String::from("Close"),
+            background_color: Color::from_rgba8_unpremul(0x1e, 0x1e, 0x1e, 0xcc),
+            text_color: Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff),
+        }
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+pub struct FullscreenRevealPart {
+    #[knuffel(child)]
+    pub on: bool,
+    #[knuffel(child)]
+    pub off: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub delay_ms: Option<u16>,
+    #[knuffel(child, unwrap(argument))]
+    pub hide_delay_ms: Option<u16>,
+    #[knuffel(child, unwrap(argument))]
+    pub controls: Option<bool>,
+    #[knuffel(child, unwrap(argument))]
+    pub reveal_top_layer: Option<bool>,
+    #[knuffel(child, unwrap(argument))]
+    pub oil: Option<bool>,
+    #[knuffel(child, unwrap(argument))]
+    pub exit_label: Option<String>,
+    #[knuffel(child, unwrap(argument))]
+    pub close_label: Option<String>,
+    #[knuffel(child)]
+    pub background_color: Option<Color>,
+    #[knuffel(child)]
+    pub text_color: Option<Color>,
+}
+
+impl MergeWith<FullscreenRevealPart> for FullscreenReveal {
+    fn merge_with(&mut self, part: &FullscreenRevealPart) {
+        if part.on {
+            self.on = true;
+        }
+        if part.off {
+            self.on = false;
+        }
+        merge_clone!(
+            (self, part),
+            delay_ms,
+            hide_delay_ms,
+            controls,
+            reveal_top_layer,
+            oil,
+            exit_label,
+            close_label,
+            background_color,
+            text_color,
+        );
+    }
+}
+
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq, Eq)]
 pub struct Environment(#[knuffel(children)] pub Vec<EnvironmentVariable>);
 
