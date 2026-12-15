@@ -27,6 +27,8 @@ use crate::render_helpers::shaders::Shaders;
 /// Maximum kernel radius in reduced-resolution texels, matches `MAX_EXTENT / 2` in
 /// `oil_kuwahara.frag`.
 const MAX_RADIUS_TEXELS: f32 = 8.;
+/// Size of the brush noise texture, matches `oil_noise.frag` and `oil_brush.frag`.
+const NOISE_SIZE: i32 = 256;
 /// Maximum downsampling factor.
 const MAX_DOWNSAMPLE: u8 = 4;
 
@@ -51,6 +53,10 @@ struct OilTextures {
     tfm: GlesTexture,
     /// Kuwahara result.
     filtered: GlesTexture,
+    /// Random lattice values for the brush texture.
+    noise: GlesTexture,
+    /// Whether `noise` has been rendered.
+    noise_ready: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,6 +106,7 @@ struct OilProgramInner {
     tfm: OilProgramInternal,
     kuwahara: OilProgramInternal,
     brush: OilProgramInternal,
+    noise: OilProgramInternal,
 }
 
 #[derive(Debug)]
@@ -109,6 +116,7 @@ struct OilProgramInternal {
     uniform_tfm: ffi::types::GLint,
     uniform_filtered: ffi::types::GLint,
     uniform_small: ffi::types::GLint,
+    uniform_noise: ffi::types::GLint,
     uniform_texel: ffi::types::GLint,
     uniform_small_texel: ffi::types::GLint,
     uniform_offset: ffi::types::GLint,
@@ -128,6 +136,7 @@ unsafe fn compile_program(gl: &ffi::Gles2, src: &str) -> Result<OilProgramIntern
         uniform_tfm: gl.GetUniformLocation(program, c"tfm".as_ptr()),
         uniform_filtered: gl.GetUniformLocation(program, c"filtered".as_ptr()),
         uniform_small: gl.GetUniformLocation(program, c"small".as_ptr()),
+        uniform_noise: gl.GetUniformLocation(program, c"noise".as_ptr()),
         uniform_texel: gl.GetUniformLocation(program, c"texel".as_ptr()),
         uniform_small_texel: gl.GetUniformLocation(program, c"small_texel".as_ptr()),
         uniform_offset: gl.GetUniformLocation(program, c"offset".as_ptr()),
@@ -152,12 +161,15 @@ impl OilProgram {
                     .context("error compiling oil_kuwahara shader")?;
                 let brush = compile_program(gl, include_str!("shaders/oil_brush.frag"))
                     .context("error compiling oil_brush shader")?;
+                let noise = compile_program(gl, include_str!("shaders/oil_noise.frag"))
+                    .context("error compiling oil_noise shader")?;
                 Ok(Self(Rc::new(OilProgramInner {
                     down,
                     tensor,
                     tfm,
                     kuwahara,
                     brush,
+                    noise,
                 })))
             })
             .context("error making GL context current")?
@@ -170,6 +182,7 @@ impl OilProgram {
             gl.DeleteProgram(self.0.tfm.program);
             gl.DeleteProgram(self.0.kuwahara.program);
             gl.DeleteProgram(self.0.brush.program);
+            gl.DeleteProgram(self.0.noise.program);
         })
     }
 }
@@ -227,6 +240,8 @@ impl Oil {
                 tensor: create(small)?,
                 tfm: create(small)?,
                 filtered: create(small)?,
+                noise: create(Size::new(NOISE_SIZE, NOISE_SIZE))?,
+                noise_ready: false,
             });
         }
 
@@ -265,6 +280,8 @@ impl Oil {
             textures.output.is_unique_reference(),
             "output texture has a non-unique reference"
         );
+        let noise_ready = textures.noise_ready;
+        textures.noise_ready = true;
         let textures = &*textures;
 
         let program = &self.program.0;
@@ -285,13 +302,20 @@ impl Oil {
 
             let texel = [1. / small.w as f32, 1. / small.h as f32];
 
+            // 0. Brush noise, once.
+            if !noise_ready {
+                let p = &program.noise;
+                gl.UseProgram(p.program);
+                draw(gl, p, &[], &textures.noise);
+            }
+
             // 1. Downsample.
             let small_src = if let Some(small_tex) = &textures.small {
                 let p = &program.down;
                 gl.UseProgram(p.program);
                 // A quarter of a destination pixel.
                 gl.Uniform2f(p.uniform_offset, texel[0] * 0.25, texel[1] * 0.25);
-                draw(gl, p, &[source], small_tex);
+                draw(gl, p, &[(source, CLAMP)], small_tex);
                 small_tex
             } else {
                 source
@@ -301,13 +325,13 @@ impl Oil {
             let p = &program.tensor;
             gl.UseProgram(p.program);
             gl.Uniform2f(p.uniform_texel, texel[0], texel[1]);
-            draw(gl, p, &[small_src], &textures.tensor);
+            draw(gl, p, &[(small_src, CLAMP)], &textures.tensor);
 
             // 3. Orientation and anisotropy.
             let p = &program.tfm;
             gl.UseProgram(p.program);
             gl.Uniform2f(p.uniform_texel, texel[0], texel[1]);
-            draw(gl, p, &[&textures.tensor], &textures.tfm);
+            draw(gl, p, &[(&textures.tensor, CLAMP)], &textures.tfm);
 
             // 4. Kuwahara.
             let p = &program.kuwahara;
@@ -316,7 +340,8 @@ impl Oil {
             gl.Uniform2f(p.uniform_texel, texel[0], texel[1]);
             gl.Uniform1f(p.uniform_radius, radius);
             gl.Uniform1f(p.uniform_sharpness, sharpness);
-            draw(gl, p, &[small_src, &textures.tfm], &textures.filtered);
+            let srcs = [(small_src, CLAMP), (&textures.tfm, CLAMP)];
+            draw(gl, p, &srcs, &textures.filtered);
 
             // 5. Upsample and brush texture, at full resolution.
             let p = &program.brush;
@@ -324,10 +349,17 @@ impl Oil {
             gl.Uniform1i(p.uniform_filtered, 1);
             gl.Uniform1i(p.uniform_tfm, 2);
             gl.Uniform1i(p.uniform_small, 3);
+            gl.Uniform1i(p.uniform_noise, 4);
             gl.Uniform2f(p.uniform_texel, 1. / size.w as f32, 1. / size.h as f32);
             gl.Uniform2f(p.uniform_small_texel, texel[0], texel[1]);
             gl.Uniform1f(p.uniform_brush, brush);
-            let srcs = [source, &textures.filtered, &textures.tfm, small_src];
+            let srcs = [
+                (source, CLAMP),
+                (&textures.filtered, CLAMP),
+                (&textures.tfm, CLAMP),
+                (small_src, CLAMP),
+                (&textures.noise, ffi::REPEAT),
+            ];
             draw(gl, p, &srcs, &textures.output);
 
             gl.ActiveTexture(ffi::TEXTURE0);
@@ -339,13 +371,16 @@ impl Oil {
     }
 }
 
-/// Draws a full-size quad into `dst` sampling `srcs` from consecutive texture units.
+const CLAMP: ffi::types::GLenum = ffi::CLAMP_TO_EDGE;
+
+/// Draws a full-size quad into `dst` sampling `srcs` from consecutive texture units, with the
+/// given wrap modes.
 ///
 /// The program must already be in use.
 unsafe fn draw(
     gl: &ffi::Gles2,
     program: &OilProgramInternal,
-    srcs: &[&GlesTexture],
+    srcs: &[(&GlesTexture, ffi::types::GLenum)],
     dst: &GlesTexture,
 ) {
     let dst_size = dst.size();
@@ -360,21 +395,13 @@ unsafe fn draw(
     );
 
     gl.Uniform1i(program.uniform_tex, 0);
-    for (i, src) in srcs.iter().enumerate() {
+    for (i, (src, wrap)) in srcs.iter().enumerate() {
         gl.ActiveTexture(ffi::TEXTURE0 + i as u32);
         gl.BindTexture(ffi::TEXTURE_2D, src.tex_id());
         gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MIN_FILTER, ffi::LINEAR as i32);
         gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MAG_FILTER, ffi::LINEAR as i32);
-        gl.TexParameteri(
-            ffi::TEXTURE_2D,
-            ffi::TEXTURE_WRAP_S,
-            ffi::CLAMP_TO_EDGE as i32,
-        );
-        gl.TexParameteri(
-            ffi::TEXTURE_2D,
-            ffi::TEXTURE_WRAP_T,
-            ffi::CLAMP_TO_EDGE as i32,
-        );
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_S, *wrap as i32);
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_WRAP_T, *wrap as i32);
     }
 
     let vertices: [f32; 12] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0];
