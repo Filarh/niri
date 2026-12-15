@@ -187,6 +187,7 @@ struct OilProgramInternal {
     uniform_filtered: ffi::types::GLint,
     uniform_small: ffi::types::GLint,
     uniform_noise: ffi::types::GLint,
+    uniform_long_axis: ffi::types::GLint,
     uniform_texel: ffi::types::GLint,
     uniform_small_texel: ffi::types::GLint,
     uniform_offset: ffi::types::GLint,
@@ -208,6 +209,7 @@ unsafe fn compile_program(gl: &ffi::Gles2, src: &str) -> Result<OilProgramIntern
         uniform_filtered: gl.GetUniformLocation(program, c"filtered".as_ptr()),
         uniform_small: gl.GetUniformLocation(program, c"small".as_ptr()),
         uniform_noise: gl.GetUniformLocation(program, c"noise".as_ptr()),
+        uniform_long_axis: gl.GetUniformLocation(program, c"long_axis".as_ptr()),
         uniform_texel: gl.GetUniformLocation(program, c"texel".as_ptr()),
         uniform_small_texel: gl.GetUniformLocation(program, c"small_texel".as_ptr()),
         uniform_offset: gl.GetUniformLocation(program, c"offset".as_ptr()),
@@ -423,6 +425,11 @@ impl Oil {
             gl.Uniform1i(p.uniform_tfm, 2);
             gl.Uniform1i(p.uniform_small, 3);
             gl.Uniform1i(p.uniform_noise, 4);
+            if size.w >= size.h {
+                gl.Uniform2f(p.uniform_long_axis, 1., 0.);
+            } else {
+                gl.Uniform2f(p.uniform_long_axis, 0., 1.);
+            }
             gl.Uniform2f(p.uniform_texel, 1. / size.w as f32, 1. / size.h as f32);
             gl.Uniform2f(p.uniform_small_texel, texel[0], texel[1]);
             gl.Uniform1f(p.uniform_brush, brush);
