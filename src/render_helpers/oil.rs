@@ -111,6 +111,9 @@ pub struct OilThrottleFrame {
     pub throttle: Rc<OilThrottle>,
     /// When the next recompute is allowed, or `None` if it already is.
     pub next_recompute: Option<Instant>,
+    /// Whether the previous result may be reused even if the effect changed size, scaled to the
+    /// new size. Useful during animations where the contents behind barely change.
+    pub reuse_any_size: bool,
 }
 
 #[derive(Debug)]

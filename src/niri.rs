@@ -156,6 +156,7 @@ use crate::render_helpers::debug::push_opaque_regions;
 use crate::render_helpers::framebuffer_effect::FramebufferEffectElement;
 use crate::render_helpers::oil::OilOptions;
 use crate::render_helpers::overview_oil::OverviewOil;
+use crate::layer::closing::{ClosingOil, ClosingSurface, ClosingSurfaceRenderElement};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -246,6 +247,8 @@ pub struct Niri {
 
     /// Extra data for mapped layer surfaces.
     pub mapped_layer_surfaces: HashMap<LayerSurface, MappedLayer>,
+    /// Snapshots of closing layer-shell surfaces and pop-ups, dissolving their oil paint effect.
+    pub closing_surfaces: Vec<(Output, ClosingSurface)>,
 
     // Cached root surface for every surface, so that we can access it in destroyed() where the
     // normal get_parent() is cleared out.
@@ -2048,6 +2051,92 @@ impl State {
         self.niri.queue_redraw_all();
     }
 
+    /// Starts the closing animation of a layer-shell surface with the oil paint effect, or of a
+    /// pop-up of one, keeping a snapshot of its last frame while its oil dissolves.
+    pub fn start_layer_close_animation(&mut self, surface: &WlSurface) {
+        let config = self.niri.config.borrow().oil;
+        if config.off || config.reveal_ms == 0 {
+            return;
+        }
+
+        // Find the layer surface, either the surface itself or the root of its pop-up.
+        let popup = self.niri.popups.find_popup(surface);
+        let root = match &popup {
+            Some(popup) => match find_popup_root_surface(popup) {
+                Ok(root) => root,
+                Err(_) => return,
+            },
+            None => surface.clone(),
+        };
+
+        let mut found = None;
+        for output in self.niri.layout.outputs() {
+            let map = layer_map_for_output(output);
+            if let Some(layer) = map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL) {
+                let Some(geo) = map.layer_geometry(layer) else {
+                    return;
+                };
+                found = Some((output.clone(), layer.clone(), geo));
+                break;
+            }
+        }
+        let Some((output, layer, layer_geo)) = found else {
+            return;
+        };
+        let Some(mapped) = self.niri.mapped_layer_surfaces.get(&layer) else {
+            return;
+        };
+
+        let rules = mapped.rules();
+        let (effect, radius, location) = if let Some(popup) = &popup {
+            let Some((_, offset)) = PopupManager::popups_for_surface(&root)
+                .find(|(p, _)| p.wl_surface() == surface)
+            else {
+                return;
+            };
+            let popup_geo = popup.geometry();
+            let location = layer_geo.loc.to_f64() + (offset - popup_geo.loc).to_f64();
+            (
+                rules.popups.background_effect,
+                rules.popups.geometry_corner_radius.unwrap_or_default(),
+                location,
+            )
+        } else {
+            (
+                rules.background_effect,
+                rules.geometry_corner_radius.unwrap_or_default(),
+                layer_geo.loc.to_f64(),
+            )
+        };
+        if effect.oil != Some(true) || effect.xray == Some(true) {
+            return;
+        }
+
+        let mut options = OilOptions::from(config);
+        options.stroke = effect.oil_strength.unwrap_or(1.);
+        let oil = ClosingOil {
+            options,
+            radius,
+            noise: effect.noise.unwrap_or(config.noise) as f32,
+            saturation: effect.saturation.unwrap_or(config.saturation) as f32,
+            mask_threshold: config.mask_threshold as f32,
+        };
+        let duration = Duration::from_millis(u64::from(config.reveal_ms));
+        let scale = output.current_scale().fractional_scale();
+
+        let res = self.backend.with_primary_renderer(|renderer| {
+            ClosingSurface::new(renderer, surface, location, scale, oil, duration)
+        });
+        match res {
+            Some(Ok(closing)) => {
+                self.niri.closing_surfaces.push((output.clone(), closing));
+                self.niri.queue_redraw(&output);
+            }
+            Some(Err(err)) => debug!("not animating closing layer surface: {err:?}"),
+            None => (),
+        }
+    }
+
     pub fn store_unmap_snapshot(&mut self, window: &Window, output: Option<&Output>) {
         // The unmapping tile may have an xray background, in which case we will render xray
         // elements, so they need to be updated.
@@ -2511,6 +2600,7 @@ impl Niri {
             unmapped_windows: HashMap::new(),
             unmapped_layer_surfaces: HashSet::new(),
             mapped_layer_surfaces: HashMap::new(),
+            closing_surfaces: Vec::new(),
             root_surface: HashMap::new(),
             dmabuf_pre_commit_hook: HashMap::new(),
             blocker_cleared_tx,
@@ -4385,6 +4475,13 @@ impl Niri {
         push_popups_from_layer!(Layer::Overlay);
         push_normal_from_layer!(Layer::Overlay);
 
+        // Closing layer-shell surfaces and pop-ups, dissolving their oil paint effect.
+        for (out, closing) in &self.closing_surfaces {
+            if out == output {
+                closing.render(output_scale.x, &mut |elem| push(elem.into()));
+            }
+        }
+
         // When rendering above the top layer, we put the regular monitor elements first.
         // Otherwise, we will render all layer-shell pop-ups and the top layer on top.
         if mon.render_above_top_layer() {
@@ -4665,6 +4762,7 @@ impl Niri {
             }
 
             // Render.
+            self.closing_surfaces.retain(|(_, closing)| !closing.is_done());
             crate::render_helpers::oil::next_frame();
             res = backend.render(self, output, target_presentation_time);
 
@@ -6581,5 +6679,6 @@ niri_render_elements! {
         // Used for the CPU-rendered panels.
         RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
         FramebufferEffect = FramebufferEffectElement,
+        ClosingSurface = ClosingSurfaceRenderElement,
     }
 }

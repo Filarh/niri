@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
@@ -51,6 +52,7 @@ impl Effect {
         params: RenderParams,
         stroke: f64,
         appearance: EffectAppearance,
+        animating: bool,
     ) -> FramebufferEffectElement {
         // Repaint when the appearance changes, e.g. as the overview opens.
         if self.last_appearance != Some(appearance) {
@@ -58,17 +60,29 @@ impl Effect {
             self.effect.damage();
         }
 
-        // Rate-limit the recompute, same as for surfaces.
-        let next_recompute = self.throttle.next_recompute(config.max_fps);
-        if self.throttle.is_pending() {
-            match next_recompute {
-                None => self.effect.damage(),
-                Some(next) => oil::request_catch_up(next),
+        // While the overview animates, the backdrop behind the cards doesn't change, so keep
+        // the last result (scaled to the current size) instead of recomputing every frame. Once
+        // the overview settles, the skipped recompute catches up at full quality.
+        let throttle = if animating {
+            OilThrottleFrame {
+                throttle: self.throttle.clone(),
+                next_recompute: Some(Instant::now() + Duration::from_millis(100)),
+                reuse_any_size: true,
             }
-        }
-        let throttle = OilThrottleFrame {
-            throttle: self.throttle.clone(),
-            next_recompute,
+        } else {
+            // Rate-limit the recompute, same as for surfaces.
+            let next_recompute = self.throttle.next_recompute(config.max_fps);
+            if self.throttle.is_pending() {
+                match next_recompute {
+                    None => self.effect.damage(),
+                    Some(next) => oil::request_catch_up(next),
+                }
+            }
+            OilThrottleFrame {
+                throttle: self.throttle.clone(),
+                next_recompute,
+                reuse_any_size: false,
+            }
         };
 
         let mut options = OilOptions::from(*config);
@@ -110,6 +124,7 @@ impl OverviewOil {
         let inner = &mut *inner;
 
         let progress = progress.clamp(0., 1.) as f32;
+        let animating = progress < 1.;
         if config.off || progress <= 0. {
             return;
         }
@@ -135,7 +150,13 @@ impl OverviewOil {
                     reveal: progress,
                     alpha: 1.,
                 };
-                push(effect.render(config, params, workspaces_strength, appearance));
+                push(effect.render(
+                    config,
+                    params,
+                    workspaces_strength,
+                    appearance,
+                    animating,
+                ));
             }
         } else {
             inner.workspaces.clear();
@@ -168,7 +189,13 @@ impl OverviewOil {
                 reveal: progress,
                 alpha: 1.,
             };
-            push(effect.render(config, params, backdrop_strength, appearance));
+            push(effect.render(
+                config,
+                params,
+                backdrop_strength,
+                appearance,
+                animating,
+            ));
         } else {
             inner.backdrop = None;
         }

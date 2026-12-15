@@ -543,8 +543,9 @@ oil {
 #### `reveal-ms`
 
 When a surface with the oil paint effect appears, the painting is applied along brush strokes over this many milliseconds, instead of popping in at full strength.
-When the surface itself fades in or out (for example a notification sliding in), the painting follows its opacity stroke by stroke, and while a window opens, it follows the opening animation.
-Set to `0` to disable the painting in on appear.
+When the surface itself fades in or out (for example a notification sliding in), the painting follows its opacity stroke by stroke, and while a window opens or closes, it follows the opening or closing animation.
+When a layer-shell surface or one of its pop-ups with the effect closes, niri keeps its last frame for the same time, fading it out while the painting dissolves along brush strokes.
+Set to `0` to disable these transitions.
 
 ```kdl
 oil {
