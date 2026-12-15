@@ -1030,7 +1030,7 @@ impl LayoutElement for Mapped {
         &self.border_level_profile
     }
 
-    fn border_level_drops(&self) -> &[niri_ipc::BorderSpike] {
+    fn border_level_drops(&self) -> &[niri_ipc::BorderDrop] {
         &self.border_level_drops
     }
 
