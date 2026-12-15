@@ -494,7 +494,7 @@ oil {
 
 #### `levels`
 
-Quantizes the colors to this many levels per channel, so that smooth gradients turn into flat patches of paint.
+Quantizes the brightness of the colors to this many levels, so that smooth gradients turn into flat patches of paint (the hue is kept).
 By default, colors are not quantized; values around `8` to `12` give a painterly look.
 
 ```kdl

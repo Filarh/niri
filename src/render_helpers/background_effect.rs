@@ -1,8 +1,12 @@
 use std::sync::{Arc, Mutex};
 
+use glam::{Mat3, Vec2};
 use niri_config::CornerRadius;
-use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::utils::{Logical, Point, Rectangle, Scale};
+use smithay::backend::allocator::format::has_alpha;
+use smithay::backend::renderer::gles::{ffi, GlesError, GlesFrame, GlesRenderer, GlesTexture};
+use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
+use smithay::backend::renderer::{Renderer as _, Texture as _};
+use smithay::utils::{Logical, Point, Rectangle, Scale, Transform};
 use smithay::wayland::compositor::{with_states, SurfaceData};
 use wayland_server::protocol::wl_surface::WlSurface;
 
@@ -50,6 +54,88 @@ impl Options {
             || self.noise.is_some_and(|x| x > 0.)
             || self.saturation.is_some_and(|x| x != 1.)
     }
+}
+
+/// Alpha mask for a background effect: the effect only shows where the surface itself is not
+/// fully transparent.
+#[derive(Debug, Clone)]
+pub struct EffectMask {
+    /// The surface buffer texture.
+    pub texture: GlesTexture,
+    /// Maps coordinates normalized to the clip geometry to mask texture coordinates.
+    pub geo_to_mask: Mat3,
+}
+
+/// Where a surface's buffer is, for building an [`EffectMask`].
+#[derive(Debug, Clone)]
+struct MaskSource {
+    texture: GlesTexture,
+    /// Surface rectangle in the same coordinate space as the effect geometry.
+    surface: Rectangle<f64, Logical>,
+    /// Source rectangle of the buffer (in buffer-logical coordinates) shown in `surface`.
+    src: Rectangle<f64, Logical>,
+    /// Size of the buffer in logical coordinates.
+    buffer_size: Vec2,
+    y_inverted: bool,
+}
+
+impl MaskSource {
+    fn mask_for(&self, clip: Rectangle<f64, Logical>) -> EffectMask {
+        // Surface-local logical position -> buffer texture coordinates.
+        let k = Vec2::new(
+            (self.src.size.w / self.surface.size.w) as f32,
+            (self.src.size.h / self.surface.size.h) as f32,
+        ) / self.buffer_size;
+        let c = Vec2::new(self.src.loc.x as f32, self.src.loc.y as f32) / self.buffer_size;
+
+        // Normalized clip geometry coordinates -> surface-local logical position.
+        let clip_size = Vec2::new(clip.size.w as f32, clip.size.h as f32);
+        let offset = clip.loc - self.surface.loc;
+        let offset = Vec2::new(offset.x as f32, offset.y as f32);
+
+        let mut geo_to_mask =
+            Mat3::from_translation(offset * k + c) * Mat3::from_scale(clip_size * k);
+        if self.y_inverted {
+            geo_to_mask = Mat3::from_translation(Vec2::new(0., 1.))
+                * Mat3::from_scale(Vec2::new(1., -1.))
+                * geo_to_mask;
+        }
+
+        EffectMask {
+            texture: self.texture.clone(),
+            geo_to_mask,
+        }
+    }
+}
+
+/// Binds the mask texture to texture unit 1 for the `postprocess_clip_and_mask` program.
+pub fn bind_mask(frame: &mut GlesFrame<'_, '_>, mask: &EffectMask) -> Result<(), GlesError> {
+    frame.with_context(|gl| unsafe {
+        gl.ActiveTexture(ffi::TEXTURE1);
+        gl.BindTexture(ffi::TEXTURE_2D, mask.texture.tex_id());
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MIN_FILTER, ffi::LINEAR as i32);
+        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MAG_FILTER, ffi::LINEAR as i32);
+        gl.TexParameteri(
+            ffi::TEXTURE_2D,
+            ffi::TEXTURE_WRAP_S,
+            ffi::CLAMP_TO_EDGE as i32,
+        );
+        gl.TexParameteri(
+            ffi::TEXTURE_2D,
+            ffi::TEXTURE_WRAP_T,
+            ffi::CLAMP_TO_EDGE as i32,
+        );
+        gl.ActiveTexture(ffi::TEXTURE0);
+    })
+}
+
+/// Unbinds the mask texture from texture unit 1.
+pub fn unbind_mask(frame: &mut GlesFrame<'_, '_>) -> Result<(), GlesError> {
+    frame.with_context(|gl| unsafe {
+        gl.ActiveTexture(ffi::TEXTURE1);
+        gl.BindTexture(ffi::TEXTURE_2D, 0);
+        gl.ActiveTexture(ffi::TEXTURE0);
+    })
 }
 
 /// Render-time parameters.
@@ -162,6 +248,7 @@ impl BackgroundEffect {
         ns: Option<usize>,
         mut params: RenderParams,
         xray_pos: XrayPos,
+        mask_source: Option<&MaskSource>,
         push: &mut dyn FnMut(BackgroundEffectElement),
     ) {
         if !self.is_visible() {
@@ -198,6 +285,16 @@ impl BackgroundEffect {
         let noise = self.options.noise.unwrap_or(noise) as f32;
         let saturation = self.options.saturation.unwrap_or(saturation) as f32;
 
+        // The oil effect is masked by the surface's own alpha, unless the surface requested an
+        // explicit effect region: it is very visible, so it must not show through the fully
+        // transparent parts of a surface (e.g. a hidden dock, or a transparent full-screen layer).
+        let mask = if filter == EffectFilter::Oil && params.subregion.is_none() {
+            let clip = params.clip.map_or(params.geometry, |(geo, _)| geo);
+            mask_source.map(|source| source.mask_for(clip))
+        } else {
+            None
+        };
+
         if self.options.xray {
             let Some(xray) = ctx.xray else {
                 return;
@@ -211,13 +308,20 @@ impl BackgroundEffect {
                 filter,
                 noise,
                 saturation,
+                mask,
                 &mut |elem| push(elem.into()),
             );
         } else {
             // Render non-xray effect.
-            let elem =
-                self.nonxray
-                    .render(ns, params, blur_options, oil_options, noise, saturation);
+            let elem = self.nonxray.render(
+                ns,
+                params,
+                blur_options,
+                oil_options,
+                noise,
+                saturation,
+                mask,
+            );
             push(elem.into());
         }
     }
@@ -276,6 +380,46 @@ fn render_params_for_tile(
         subregion,
         clip,
         scale,
+    })
+}
+
+/// Finds the buffer of a surface for masking a background effect by its alpha.
+///
+/// `surface_geo` is relative to `origin` and gets scaled by `surface_anim_scale`.
+fn mask_source(
+    renderer: &mut GlesRenderer,
+    states: &SurfaceData,
+    origin: Point<f64, Logical>,
+    surface_geo: Rectangle<f64, Logical>,
+    surface_anim_scale: Scale<f64>,
+) -> Option<MaskSource> {
+    let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
+    let data = data.lock().unwrap();
+
+    // Only plain RGBA buffers can be sampled as a mask.
+    if data.buffer_transform() != Transform::Normal {
+        return None;
+    }
+    let texture = data.texture::<GlesTexture>(renderer.context_id())?;
+    if !texture.format().is_some_and(has_alpha) {
+        return None;
+    }
+
+    let view = data.view()?;
+    let buffer_size = data.buffer_size()?;
+    if view.dst.w <= 0 || view.dst.h <= 0 || buffer_size.w <= 0 || buffer_size.h <= 0 {
+        return None;
+    }
+
+    let mut surface = surface_geo.upscale(surface_anim_scale);
+    surface.loc += origin;
+
+    Some(MaskSource {
+        texture: texture.clone(),
+        surface,
+        src: view.src,
+        buffer_size: Vec2::new(buffer_size.w as f32, buffer_size.h as f32),
+        y_inverted: texture.is_y_inverted(),
     })
 }
 
@@ -345,7 +489,15 @@ pub fn render_for_tile(
             return;
         };
 
+        let mask_source = mask_source(
+            ctx.renderer,
+            states,
+            geometry.loc,
+            surface_geo,
+            surface_anim_scale,
+        );
+
         let xray_pos = xray_pos.offset(params.geometry.loc - geometry.loc);
-        background_effect.render(ctx, ns, params, xray_pos, push);
+        background_effect.render(ctx, ns, params, xray_pos, mask_source.as_ref(), push);
     });
 }
