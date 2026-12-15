@@ -81,6 +81,7 @@ pub struct Config {
     pub config_notification: ConfigNotification,
     pub animations: Animations,
     pub blur: Blur,
+    pub oil: Oil,
     pub gestures: Gestures,
     pub overview: Overview,
     pub environment: Environment,
@@ -198,6 +199,7 @@ where
                 "config-notification" => m_merge!(config_notification),
                 "animations" => m_merge!(animations),
                 "blur" => m_merge!(blur),
+                "oil" => m_merge!(oil),
                 "gestures" => m_merge!(gestures),
                 "overview" => m_merge!(overview),
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
@@ -1643,6 +1645,14 @@ mod tests {
                 noise: 0.02,
                 saturation: 1.5,
             },
+            oil: Oil {
+                off: false,
+                radius: 4,
+                sharpness: 8.0,
+                downsample: 2,
+                noise: 0.0,
+                saturation: 1.0,
+            },
             gestures: Gestures {
                 dnd_edge_view_scroll: DndEdgeViewScroll {
                     trigger_width: 10.0,
@@ -1875,6 +1885,7 @@ mod tests {
                     background_effect: BackgroundEffectRule {
                         xray: None,
                         blur: None,
+                        oil: None,
                         noise: None,
                         saturation: None,
                     },
@@ -1884,6 +1895,7 @@ mod tests {
                         background_effect: BackgroundEffectRule {
                             xray: None,
                             blur: None,
+                            oil: None,
                             noise: None,
                             saturation: None,
                         },
@@ -1926,6 +1938,7 @@ mod tests {
                     background_effect: BackgroundEffectRule {
                         xray: None,
                         blur: None,
+                        oil: None,
                         noise: None,
                         saturation: None,
                     },
@@ -1935,6 +1948,7 @@ mod tests {
                         background_effect: BackgroundEffectRule {
                             xray: None,
                             blur: None,
+                            oil: None,
                             noise: None,
                             saturation: None,
                         },

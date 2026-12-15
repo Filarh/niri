@@ -109,6 +109,9 @@ pub struct Mapped {
     /// The blur config, passed for background effect rendering.
     blur_config: niri_config::Blur,
 
+    /// The oil config, passed for background effect rendering.
+    oil_config: niri_config::Oil,
+
     /// Whether the next configure should be animated, if the configured state changed.
     animate_next_configure: bool,
 
@@ -293,6 +296,7 @@ impl Mapped {
             ignore_opacity_window_rule: false,
             block_out_buffer: RefCell::new(SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.])),
             blur_config: config.blur,
+            oil_config: config.oil,
             animate_next_configure: false,
             animate_serials: Vec::new(),
             animation_snapshot: None,
@@ -626,8 +630,9 @@ impl LayoutElement for Mapped {
         &self.window
     }
 
-    fn update_config(&mut self, blur_config: niri_config::Blur) {
+    fn update_config(&mut self, blur_config: niri_config::Blur, oil_config: niri_config::Oil) {
         self.blur_config = blur_config;
+        self.oil_config = oil_config;
     }
 
     fn size(&self) -> Size<i32, Logical> {
@@ -728,6 +733,7 @@ impl LayoutElement for Mapped {
                 surface_off,
                 surface_anim_scale,
                 self.blur_config,
+                self.oil_config,
                 popup_rules.geometry_corner_radius.unwrap_or_default(),
                 effect,
                 false,
@@ -759,6 +765,7 @@ impl LayoutElement for Mapped {
             self.buf_loc().to_f64(),
             surface_anim_scale,
             self.blur_config,
+            self.oil_config,
             radius,
             self.rules.background_effect,
             should_block_out,

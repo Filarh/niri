@@ -13,6 +13,7 @@ use smithay::utils::{Buffer, Logical, Physical, Scale, Size, Transform};
 
 use crate::niri::OutputRenderElements;
 use crate::render_helpers::blur::{Blur, BlurOptions};
+use crate::render_helpers::oil::{Oil, OilOptions};
 
 #[derive(Debug)]
 pub struct EffectBuffer {
@@ -25,6 +26,8 @@ pub struct EffectBuffer {
     scale: Scale<f64>,
     /// Options for blurring.
     blur_options: BlurOptions,
+    /// Options for the oil paint filter.
+    oil_options: OilOptions,
 
     /// Elements to be rendered on demand.
     elements: Elements,
@@ -32,8 +35,10 @@ pub struct EffectBuffer {
     offscreen: Option<Offscreen>,
     /// Blurring program, if available.
     blur: Option<Blur>,
+    /// Oil paint program, if available.
+    oil: Option<Oil>,
 
-    /// Commit counter that takes into account both original and blurred texture changes.
+    /// Commit counter that takes into account both original and filtered texture changes.
     commit_counter: CommitCounter,
 }
 
@@ -64,6 +69,18 @@ struct Offscreen {
     ///
     /// When texture needs to be reblurred, this field must be reset to `None`.
     blurred: Option<GlesTexture>,
+    /// Rendered oil paint version of the texture.
+    ///
+    /// When texture needs to be refiltered, this field must be reset to `None`.
+    oiled: Option<GlesTexture>,
+}
+
+/// Filter applied to the effect buffer contents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectFilter {
+    None,
+    Blur,
+    Oil,
 }
 
 impl Default for Elements {
@@ -79,9 +96,11 @@ impl EffectBuffer {
             size: Size::default(),
             scale: Scale::from(1.),
             blur_options: BlurOptions::default(),
+            oil_options: OilOptions::default(),
             elements: Elements::default(),
             offscreen: None,
             blur: None,
+            oil: None,
             commit_counter: CommitCounter::default(),
         }
     }
@@ -126,6 +145,21 @@ impl EffectBuffer {
         }
     }
 
+    pub fn update_oil_options(&mut self, options: OilOptions) {
+        if self.oil_options == options {
+            return;
+        }
+
+        self.oil_options = options;
+
+        if let Some(offscreen) = &mut self.offscreen {
+            if offscreen.oiled.is_some() {
+                offscreen.oiled = None;
+                self.commit_counter.increment();
+            }
+        }
+    }
+
     pub fn elements(&mut self) -> &mut Vec<OutputRenderElements<GlesRenderer>> {
         // Assume we're going to insert new elements, switch to New.
         match mem::take(&mut self.elements) {
@@ -139,16 +173,25 @@ impl EffectBuffer {
         elements
     }
 
-    pub fn prepare(&mut self, renderer: &mut GlesRenderer, blur: bool) -> bool {
+    pub fn prepare(&mut self, renderer: &mut GlesRenderer, filter: EffectFilter) -> bool {
         if let Err(err) = self.prepare_offscreen(renderer) {
             warn!("error preparing offscreen: {err:?}");
             return false;
         };
 
-        if blur {
-            if let Err(err) = self.prepare_blur(renderer) {
-                warn!("error preparing blur: {err:?}");
-                return false;
+        match filter {
+            EffectFilter::None => (),
+            EffectFilter::Blur => {
+                if let Err(err) = self.prepare_blur(renderer) {
+                    warn!("error preparing blur: {err:?}");
+                    return false;
+                }
+            }
+            EffectFilter::Oil => {
+                if let Err(err) = self.prepare_oil(renderer) {
+                    warn!("error preparing oil: {err:?}");
+                    return false;
+                }
             }
         }
 
@@ -210,6 +253,7 @@ impl EffectBuffer {
                 damage,
                 states: RenderElementStates::default(),
                 blurred: None,
+                oiled: None,
             })
         };
 
@@ -224,6 +268,7 @@ impl EffectBuffer {
 
             self.commit_counter.increment();
             offscreen.blurred = None;
+            offscreen.oiled = None;
         }
 
         // Render the elements if any.
@@ -251,8 +296,9 @@ impl EffectBuffer {
         if res.damage.is_some() {
             self.commit_counter.increment();
 
-            // Original texture changed; reset the blurred texture.
+            // Original texture changed; reset the filtered textures.
             offscreen.blurred = None;
+            offscreen.oiled = None;
         }
 
         // Clear and put the storage back.
@@ -301,11 +347,69 @@ impl EffectBuffer {
         Ok(())
     }
 
-    pub fn render(&mut self, frame: &mut GlesFrame, blur: bool) -> anyhow::Result<GlesTexture> {
+    fn prepare_oil(&mut self, renderer: &mut GlesRenderer) -> anyhow::Result<()> {
+        let offscreen = self.offscreen.as_mut().context("missing offscreen")?;
+        if offscreen.oiled.is_some() {
+            // Already rendered.
+            return Ok(());
+        }
+
+        if let Some(oil) = &self.oil {
+            if oil.context_id() != renderer.context_id() {
+                debug!("recreating oil: renderer changed");
+                self.oil = None;
+            }
+        }
+
+        let oil = if let Some(oil) = &mut self.oil {
+            oil
+        } else {
+            let Some(oil) = Oil::new(renderer) else {
+                // Missing oil shader.
+                return Ok(());
+            };
+            self.oil.insert(oil)
+        };
+
+        ensure!(
+            offscreen.renderer_context_id == renderer.context_id(),
+            "wrong renderer context id"
+        );
+
+        oil.prepare_textures(
+            |fourcc, size| renderer.create_buffer(fourcc, size),
+            &offscreen.texture,
+            self.oil_options,
+        )
+        .context("error preparing oil textures")?;
+
+        Ok(())
+    }
+
+    pub fn render(
+        &mut self,
+        frame: &mut GlesFrame,
+        filter: EffectFilter,
+    ) -> anyhow::Result<GlesTexture> {
         let offscreen = self.offscreen.as_mut().context("offscreen is missing")?;
 
-        if !blur {
-            return Ok(offscreen.texture.clone());
+        match filter {
+            EffectFilter::None => return Ok(offscreen.texture.clone()),
+            EffectFilter::Blur => (),
+            EffectFilter::Oil => {
+                let texture = if let Some(texture) = &offscreen.oiled {
+                    texture.clone()
+                } else {
+                    let oil = self.oil.as_mut().context("oil is missing")?;
+                    let mut guard = frame.renderer();
+                    let renderer = guard.as_mut();
+                    let oiled = oil
+                        .render(renderer, &offscreen.texture, self.oil_options)
+                        .context("error rendering oil")?;
+                    offscreen.oiled.insert(oiled).clone()
+                };
+                return Ok(texture);
+            }
         }
 
         let texture = if let Some(texture) = &offscreen.blurred {

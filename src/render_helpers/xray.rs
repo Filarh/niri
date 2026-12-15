@@ -15,7 +15,7 @@ use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, T
 
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::background_effect::RenderParams;
-use crate::render_helpers::effect_buffer::EffectBuffer;
+use crate::render_helpers::effect_buffer::{EffectBuffer, EffectFilter};
 use crate::render_helpers::renderer::AsGlesFrame as _;
 use crate::render_helpers::shaders::{mat3_uniform, Shaders};
 use crate::render_helpers::{RenderCtx, RenderTarget};
@@ -76,7 +76,7 @@ pub struct XrayElement {
     clip_geo_size: Vec2,
     corner_radius: CornerRadius,
     scale: f32,
-    blur: bool,
+    filter: EffectFilter,
     noise: f32,
     saturation: f32,
     bg_color: Color32F,
@@ -99,7 +99,7 @@ impl Xray {
         ctx: RenderCtx<GlesRenderer>,
         params: RenderParams,
         xray_pos: XrayPos,
-        blur: bool,
+        filter: EffectFilter,
         noise: f32,
         saturation: f32,
         push: &mut dyn FnMut(XrayElement),
@@ -126,7 +126,7 @@ impl Xray {
 
         let mut background = self.background[ctx.target as usize].borrow_mut();
         let prev = background.commit();
-        if background.prepare(ctx.renderer, blur) {
+        if background.prepare(ctx.renderer, filter) {
             if background.commit() != prev {
                 trace!("background damaged");
             }
@@ -197,7 +197,7 @@ impl Xray {
                     clip_geo_size,
                     corner_radius,
                     scale: params.scale as f32,
-                    blur,
+                    filter,
                     noise,
                     saturation,
                     bg_color: *bg_color,
@@ -213,7 +213,7 @@ impl Xray {
         }
 
         let prev = backdrop.commit();
-        if backdrop.prepare(ctx.renderer, blur) {
+        if backdrop.prepare(ctx.renderer, filter) {
             if backdrop.commit() != prev {
                 trace!("backdrop damaged");
             }
@@ -247,7 +247,7 @@ impl Xray {
                 clip_geo_size,
                 corner_radius: corner_radius.scaled_by(zoom as f32),
                 scale: params.scale as f32,
-                blur,
+                filter,
                 noise,
                 saturation,
                 bg_color: self.backdrop_color,
@@ -307,7 +307,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
         _cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
         let mut buffer = self.buffer.borrow_mut();
-        let texture = match buffer.render(frame, self.blur) {
+        let texture = match buffer.render(frame, self.filter) {
             Ok(x) => x,
             Err(err) => {
                 warn!("error rendering effect buffer: {err:?}");

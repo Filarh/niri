@@ -62,6 +62,15 @@ blur {
     noise 0.02
     saturation 1.5
 }
+
+oil {
+    // off
+    radius 4
+    sharpness 8
+    downsample 2
+    noise 0
+    saturation 1
+}
 ```
 
 ### `spawn-at-startup`
@@ -405,5 +414,75 @@ Values above `1` increase saturation; values below `1` reduce it.
 ```kdl
 blur {
     saturation 1.5
+}
+```
+
+### `oil`
+
+<sup>Since: next release</sup>
+
+Configuration of the oil paint background effect, which repaints the background with an anisotropic Kuwahara filter.
+
+The filter is enabled with the `oil true` background effect [window](./Configuration:-Window-Rules.md#background-effect) or [layer](./Configuration:-Layer-Rules.md#background-effect) rule.
+See the [window effects page](./Window-Effects.md#oil-paint) for an overview.
+
+```kdl
+// These are the default values:
+oil {
+    // off
+    radius 4
+    sharpness 8
+    downsample 2
+    noise 0
+    saturation 1
+}
+```
+
+#### `off`
+
+Setting the `off` flag disables the oil paint effect everywhere, even where it's enabled in window and layer rules.
+
+```kdl
+oil {
+    off
+}
+```
+
+#### `radius` and `downsample`
+
+`radius` is the filter kernel radius in pixels of the downsampled image, from `1` to `8`.
+Larger values produce bigger brush strokes, but the GPU cost grows with the square of the radius.
+
+`downsample` is the factor by which the background is downsampled before filtering, from `1` (full resolution) to `4`.
+The filter runs on the downsampled image and the result is upscaled back, so the effective brush size on screen is roughly `radius × downsample` pixels.
+Downsampling by `2` makes the filter about four times cheaper than at full resolution.
+
+```kdl
+oil {
+    radius 4
+    downsample 2
+}
+```
+
+#### `sharpness`
+
+Controls how strongly the most uniform parts of the kernel win over the others.
+Higher values produce sharper edges between brush strokes, lower values give a softer, blurrier look.
+
+```kdl
+oil {
+    sharpness 8
+}
+```
+
+#### `noise` and `saturation`
+
+Default noise and color saturation applied to the oil-painted background, same as for [`blur`](#blur).
+They can be overridden per window and layer with the `noise` and `saturation` background effect rules.
+
+```kdl
+oil {
+    noise 0
+    saturation 1.2
 }
 ```

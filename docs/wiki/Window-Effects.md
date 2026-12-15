@@ -3,7 +3,7 @@
 <sup>Since: 26.04</sup>
 
 You can apply background effects to windows and layer-shell surfaces.
-These include blur, xray, saturation, and noise.
+These include blur, oil paint, xray, saturation, and noise.
 They can be enabled in the `background-effect {}` section of [window](./Configuration:-Window-Rules.md#background-effect) or [layer](./Configuration:-Layer-Rules.md#background-effect) rules.
 
 ![Screenshot with blur](./img/blur.png)
@@ -47,6 +47,52 @@ On the niri side, you can do it with a `popups` block inside [`window-rule`](./C
 See those wiki pages for examples and limitations.
 
 Global blur settings are configured in the [`blur {}` config section](./Configuration:-Miscellaneous.md#blur) and apply to all background blur.
+
+### Oil paint
+
+<sup>Since: next release</sup>
+
+The oil paint effect repaints the background behind a window or layer surface as an oil painting, using an anisotropic Kuwahara filter.
+The filter smooths flat areas into brush strokes that follow the direction of the edges, while keeping the edges themselves sharp.
+
+Enable it with the `oil true` background effect rule:
+
+```kdl
+// Paint the background behind the bar and the launcher, including their pop-ups.
+layer-rule {
+    match namespace="^waybar$"
+    match namespace="^launcher$"
+
+    background-effect {
+        oil true
+    }
+
+    popups {
+        background-effect {
+            oil true
+        }
+    }
+}
+
+// Paint whatever is behind semitransparent Alacritty windows.
+window-rule {
+    match app-id="^Alacritty$"
+
+    background-effect {
+        oil true
+        xray false
+    }
+}
+```
+
+The oil paint effect works in both xray and non-xray mode, and like blur, it enables xray by default.
+With xray, the oil-painted wallpaper is computed once and reused, so it is nearly free.
+With `xray false`, the effect paints whatever is actually behind the surface, but it is recomputed whenever the contents underneath change, and only for the area covered by the surface.
+
+When both `oil` and `blur` are enabled for a surface (for example, because the app requests blur through `ext-background-effect`), the oil paint effect is used instead of blur.
+
+Global oil paint settings, such as the brush size, are configured in the [`oil {}` config section](./Configuration:-Miscellaneous.md#oil).
+On weak GPUs, keep `radius` small and `downsample` at `2` or more.
 
 ### Xray
 

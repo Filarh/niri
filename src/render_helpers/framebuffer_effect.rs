@@ -16,6 +16,7 @@ use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::background_effect::RenderParams;
 use crate::render_helpers::blur::{Blur, BlurOptions};
+use crate::render_helpers::oil::{Oil, OilOptions};
 use crate::render_helpers::renderer::AsGlesFrame as _;
 use crate::render_helpers::shaders::{mat3_uniform, Shaders};
 use crate::utils::region::TransformedRegion;
@@ -36,6 +37,7 @@ pub struct FramebufferEffectElement {
     subregion: Option<TransformedRegion>,
     scale: f32,
     blur_options: Option<BlurOptions>,
+    oil_options: Option<OilOptions>,
     noise: f32,
     saturation: f32,
 }
@@ -44,6 +46,7 @@ pub struct FramebufferEffectElement {
 struct Inner {
     framebuffer: Option<GlesTexture>,
     blur: Option<Blur>,
+    oil: Option<Oil>,
     intermediate: Option<GlesTexture>,
     /// Reusable storage for subregion-filtered damage rects.
     subregion_damage: Vec<Rectangle<i32, Physical>>,
@@ -66,6 +69,7 @@ impl FramebufferEffect {
         ns: Option<usize>,
         params: RenderParams,
         blur_options: Option<BlurOptions>,
+        oil_options: Option<OilOptions>,
         noise: f32,
         saturation: f32,
     ) -> FramebufferEffectElement {
@@ -87,6 +91,7 @@ impl FramebufferEffect {
             subregion: params.subregion,
             scale: params.scale as f32,
             blur_options,
+            oil_options,
             noise,
             saturation,
         }
@@ -231,8 +236,23 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                 inner.framebuffer.insert(texture)
             };
 
+            // Prepare oil textures. Oil takes precedence over blur.
+            let mut oil = Option::zip(inner.oil.as_mut(), self.oil_options);
+            if let Some((o, options)) = &mut oil {
+                let renderer = guard.as_mut();
+                if let Err(err) = o.prepare_textures(
+                    |fourcc, size| renderer.create_buffer(fourcc, size),
+                    framebuffer,
+                    *options,
+                ) {
+                    warn!("error preparing oil textures: {err:?}");
+                    oil = None;
+                }
+            }
+
             // Prepare blur textures.
-            let mut blur = Option::zip(inner.blur.as_mut(), self.blur_options);
+            let blur_options = self.blur_options.filter(|_| self.oil_options.is_none());
+            let mut blur = Option::zip(inner.blur.as_mut(), blur_options);
             if let Some((b, options)) = &mut blur {
                 let renderer = guard.as_mut();
                 if let Err(err) = b.prepare_textures(
@@ -297,13 +317,22 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                 }
             })??;
 
-            // If blur is off, use the unblurred texture.
-            if self.blur_options.is_none() {
+            // If no filter is on, use the unfiltered texture.
+            if self.oil_options.is_none() && self.blur_options.is_none() {
                 inner.intermediate = Some(framebuffer.clone());
                 return Ok(());
             }
 
-            if let Some((blur, options)) = blur {
+            if let Some((oil, options)) = oil {
+                let mut guard = frame.renderer();
+                let renderer = guard.as_mut();
+                match oil.render(renderer, framebuffer, options) {
+                    Ok(oiled) => inner.intermediate = Some(oiled),
+                    Err(err) => {
+                        warn!("error rendering oil: {err:?}");
+                    }
+                }
+            } else if let Some((blur, options)) = blur {
                 let mut guard = frame.renderer();
                 let renderer = guard.as_mut();
                 match blur.render(renderer, framebuffer, options) {
@@ -450,6 +479,7 @@ impl Inner {
         Inner {
             framebuffer: None,
             blur: Blur::new(renderer),
+            oil: Oil::new(renderer),
             intermediate: None,
             subregion_damage: Vec::new(),
         }

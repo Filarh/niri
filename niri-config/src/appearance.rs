@@ -1055,12 +1055,67 @@ impl MergeWith<BlurPart> for Blur {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Oil {
+    pub off: bool,
+    pub radius: u8,
+    pub sharpness: f64,
+    pub downsample: u8,
+    pub noise: f64,
+    pub saturation: f64,
+}
+
+impl Default for Oil {
+    fn default() -> Self {
+        Self {
+            off: false,
+            radius: 4,
+            sharpness: 8.,
+            downsample: 2,
+            noise: 0.,
+            saturation: 1.,
+        }
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct OilPart {
+    #[knuffel(child)]
+    pub off: bool,
+    #[knuffel(child)]
+    pub on: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub radius: Option<u8>,
+    #[knuffel(child, unwrap(argument))]
+    pub sharpness: Option<FloatOrInt<0, 100>>,
+    #[knuffel(child, unwrap(argument))]
+    pub downsample: Option<u8>,
+    #[knuffel(child, unwrap(argument))]
+    pub noise: Option<FloatOrInt<0, 1000>>,
+    #[knuffel(child, unwrap(argument))]
+    pub saturation: Option<FloatOrInt<0, 1000>>,
+}
+
+impl MergeWith<OilPart> for Oil {
+    fn merge_with(&mut self, part: &OilPart) {
+        self.off |= part.off;
+        if part.on {
+            self.off = false;
+        }
+
+        merge_clone!((self, part), radius, downsample);
+        merge!((self, part), sharpness, noise, saturation);
+    }
+}
+
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
 pub struct BackgroundEffectRule {
     #[knuffel(child, unwrap(argument))]
     pub xray: Option<bool>,
     #[knuffel(child, unwrap(argument))]
     pub blur: Option<bool>,
+    #[knuffel(child, unwrap(argument))]
+    pub oil: Option<bool>,
     #[knuffel(child, unwrap(argument))]
     pub noise: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
@@ -1085,13 +1140,21 @@ pub struct BackgroundEffect {
     /// - `Some(true)`: always blur
     pub blur: Option<bool>,
 
+    /// Whether to repaint the background with the oil paint (Kuwahara) filter.
+    ///
+    /// Takes precedence over blur when both are enabled.
+    ///
+    /// - `None`, `Some(false)`: no oil paint
+    /// - `Some(true)`: always oil paint
+    pub oil: Option<bool>,
+
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
 }
 
 impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
     fn merge_with(&mut self, part: &BackgroundEffectRule) {
-        merge_clone_opt!((self, part), xray, blur);
+        merge_clone_opt!((self, part), xray, blur, oil);
 
         if let Some(x) = part.noise {
             self.noise = Some(x.0);
@@ -1347,6 +1410,59 @@ mod tests {
             false,
         )
         "
+        );
+    }
+
+    #[test]
+    fn parse_oil() {
+        let config = Config::parse_mem(
+            r##"
+            oil {
+                off
+                radius 6
+                sharpness 10.5
+                downsample 1
+                saturation 1.2
+            }
+
+            window-rule {
+                background-effect {
+                    oil true
+                }
+            }
+
+            window-rule {
+                background-effect {
+                    xray false
+                }
+            }
+            "##,
+        )
+        .unwrap();
+
+        assert_eq!(
+            config.oil,
+            Oil {
+                off: true,
+                radius: 6,
+                sharpness: 10.5,
+                downsample: 1,
+                noise: 0.,
+                saturation: 1.2,
+            }
+        );
+
+        let mut effect = BackgroundEffect::default();
+        for rule in &config.window_rules {
+            effect.merge_with(&rule.background_effect);
+        }
+        assert_eq!(
+            effect,
+            BackgroundEffect {
+                xray: Some(false),
+                oil: Some(true),
+                ..Default::default()
+            }
         );
     }
 }

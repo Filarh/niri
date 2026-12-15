@@ -10,7 +10,9 @@ use crate::handlers::background_effect::get_cached_blur_region;
 use crate::niri_render_elements;
 use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::damage::ExtraDamage;
+use crate::render_helpers::effect_buffer::EffectFilter;
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
+use crate::render_helpers::oil::OilOptions;
 use crate::render_helpers::xray::{XrayElement, XrayPos};
 use crate::render_helpers::RenderCtx;
 use crate::utils::region::TransformedRegion;
@@ -27,12 +29,14 @@ pub struct BackgroundEffect {
     // FIXME: would be good to remove this duplication of radius.
     corner_radius: CornerRadius,
     blur_config: niri_config::Blur,
+    oil_config: niri_config::Oil,
     options: Options,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Options {
     pub blur: bool,
+    pub oil: bool,
     pub xray: bool,
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
@@ -42,6 +46,7 @@ impl Options {
     fn is_visible(&self) -> bool {
         self.xray
             || self.blur
+            || self.oil
             || self.noise.is_some_and(|x| x > 0.)
             || self.saturation.is_some_and(|x| x != 1.)
     }
@@ -88,6 +93,7 @@ impl BackgroundEffect {
             damage: ExtraDamage::new(),
             corner_radius: CornerRadius::default(),
             blur_config: niri_config::Blur::default(),
+            oil_config: niri_config::Oil::default(),
             options: Options::default(),
         }
     }
@@ -98,12 +104,13 @@ impl BackgroundEffect {
         self.nonxray.damage();
     }
 
-    pub fn update_config(&mut self, config: niri_config::Blur) {
-        if self.blur_config == config {
+    pub fn update_config(&mut self, blur_config: niri_config::Blur, oil_config: niri_config::Oil) {
+        if self.blur_config == blur_config && self.oil_config == oil_config {
             return;
         }
 
-        self.blur_config = config;
+        self.blur_config = blur_config;
+        self.oil_config = oil_config;
         self.damage.damage_all();
         self.nonxray.damage();
     }
@@ -123,6 +130,7 @@ impl BackgroundEffect {
 
         let mut options = Options {
             blur,
+            oil: effect.oil == Some(true),
             xray: effect.xray == Some(true),
             noise: effect.noise,
             saturation: effect.saturation,
@@ -167,17 +175,27 @@ impl BackgroundEffect {
 
         let damage = self.damage.render(params.geometry);
 
-        // Use noise/saturation from options, falling back to blur defaults if blurred, and
-        // to no effect if not blurred.
-        let blur = self.options.blur && !self.blur_config.off;
+        // Oil takes precedence over blur.
+        let oil = self.options.oil && !self.oil_config.off;
+        let blur = self.options.blur && !self.blur_config.off && !oil;
+        let oil_options = oil.then_some(OilOptions::from(self.oil_config));
         let blur_options = blur.then_some(BlurOptions::from(self.blur_config));
-        let noise = if blur { self.blur_config.noise } else { 0. };
-        let noise = self.options.noise.unwrap_or(noise) as f32;
-        let saturation = if blur {
-            self.blur_config.saturation
+        let filter = if oil {
+            EffectFilter::Oil
+        } else if blur {
+            EffectFilter::Blur
         } else {
-            1.
+            EffectFilter::None
         };
+
+        // Use noise/saturation from options, falling back to the active filter's defaults, and
+        // to no effect if not filtered.
+        let (noise, saturation) = match filter {
+            EffectFilter::None => (0., 1.),
+            EffectFilter::Blur => (self.blur_config.noise, self.blur_config.saturation),
+            EffectFilter::Oil => (self.oil_config.noise, self.oil_config.saturation),
+        };
+        let noise = self.options.noise.unwrap_or(noise) as f32;
         let saturation = self.options.saturation.unwrap_or(saturation) as f32;
 
         if self.options.xray {
@@ -190,16 +208,16 @@ impl BackgroundEffect {
                 ctx,
                 params,
                 xray_pos,
-                blur,
+                filter,
                 noise,
                 saturation,
                 &mut |elem| push(elem.into()),
             );
         } else {
             // Render non-xray effect.
-            let elem = self
-                .nonxray
-                .render(ns, params, blur_options, noise, saturation);
+            let elem =
+                self.nonxray
+                    .render(ns, params, blur_options, oil_options, noise, saturation);
             push(elem.into());
         }
     }
@@ -291,6 +309,7 @@ pub fn render_for_tile(
     surface_off: Point<f64, Logical>,
     surface_anim_scale: Scale<f64>,
     blur_config: niri_config::Blur,
+    oil_config: niri_config::Oil,
     radius: CornerRadius,
     effect: niri_config::BackgroundEffect,
     should_block_out: bool,
@@ -304,7 +323,7 @@ pub fn render_for_tile(
         let blur_region = get_cached_blur_region(states);
         let has_blur_region = blur_region.as_ref().is_some_and(|r| !r.is_empty());
 
-        background_effect.update_config(blur_config);
+        background_effect.update_config(blur_config, oil_config);
         background_effect.update_render_elements(radius, effect, has_blur_region);
 
         if !background_effect.is_visible() {
