@@ -438,6 +438,7 @@ impl Mapped {
             blocked_out_contents,
             block_out_from: self.rules().block_out_from,
             size,
+            oil: None,
             texture: Default::default(),
             texture_with_blocked_out_bg: Default::default(),
             blocked_out_texture: Default::default(),

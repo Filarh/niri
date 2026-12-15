@@ -136,11 +136,10 @@ impl Shaders {
         let postprocess_clip_and_mask = renderer
             .compile_custom_texture_shader(
                 [
-                    include_str!("clipped_surface.frag")
-                        .replace(
-                            "//_DEFINES_",
-                            "//_DEFINES_\n#define NIRI_MASK\n#define NIRI_REVEAL",
-                        ),
+                    include_str!("clipped_surface.frag").replace(
+                        "//_DEFINES_",
+                        "//_DEFINES_\n#define NIRI_MASK\n#define NIRI_REVEAL",
+                    ),
                     include_str!("rounding_alpha.frag").to_owned(),
                     include_str!("postprocess.frag").to_owned(),
                 ]

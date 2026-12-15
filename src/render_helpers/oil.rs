@@ -147,6 +147,8 @@ pub struct OilOptions {
     pub downsample: u8,
     pub brush: f64,
     pub levels: u8,
+    /// Length of the strokes relative to the default.
+    pub stroke: f64,
 }
 
 impl Default for OilOptions {
@@ -163,6 +165,7 @@ impl From<niri_config::Oil> for OilOptions {
             downsample: config.downsample,
             brush: config.brush,
             levels: config.levels,
+            stroke: 1.,
         }
     }
 }
@@ -201,6 +204,7 @@ struct OilProgramInternal {
     uniform_small: ffi::types::GLint,
     uniform_noise: ffi::types::GLint,
     uniform_long_axis: ffi::types::GLint,
+    uniform_stroke: ffi::types::GLint,
     uniform_texel: ffi::types::GLint,
     uniform_small_texel: ffi::types::GLint,
     uniform_offset: ffi::types::GLint,
@@ -223,6 +227,7 @@ unsafe fn compile_program(gl: &ffi::Gles2, src: &str) -> Result<OilProgramIntern
         uniform_small: gl.GetUniformLocation(program, c"small".as_ptr()),
         uniform_noise: gl.GetUniformLocation(program, c"noise".as_ptr()),
         uniform_long_axis: gl.GetUniformLocation(program, c"long_axis".as_ptr()),
+        uniform_stroke: gl.GetUniformLocation(program, c"stroke".as_ptr()),
         uniform_texel: gl.GetUniformLocation(program, c"texel".as_ptr()),
         uniform_small_texel: gl.GetUniformLocation(program, c"small_texel".as_ptr()),
         uniform_offset: gl.GetUniformLocation(program, c"offset".as_ptr()),
@@ -376,6 +381,7 @@ impl Oil {
         let sharpness = options.sharpness as f32;
         let brush = options.brush as f32;
         let levels = f32::from(options.levels);
+        let stroke = options.stroke.clamp(0.25, 4.) as f32;
 
         renderer.with_profiled_context(gpu_span_location!("Oil::render"), |gl| unsafe {
             while gl.GetError() != ffi::NO_ERROR {}
@@ -428,6 +434,7 @@ impl Oil {
             gl.Uniform2f(p.uniform_texel, texel[0], texel[1]);
             gl.Uniform1f(p.uniform_radius, radius);
             gl.Uniform1f(p.uniform_sharpness, sharpness);
+            gl.Uniform1f(p.uniform_stroke, stroke);
             let srcs = [(small_src, CLAMP), (&textures.tfm, CLAMP)];
             draw(gl, p, &srcs, &textures.filtered);
 
@@ -438,6 +445,7 @@ impl Oil {
             gl.Uniform1i(p.uniform_tfm, 2);
             gl.Uniform1i(p.uniform_small, 3);
             gl.Uniform1i(p.uniform_noise, 4);
+            gl.Uniform1f(p.uniform_stroke, stroke);
             if size.w >= size.h {
                 gl.Uniform2f(p.uniform_long_axis, 1., 0.);
             } else {

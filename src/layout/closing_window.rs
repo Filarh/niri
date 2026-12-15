@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -16,6 +17,9 @@ use smithay::wayland::compositor::{Blocker, BlockerState};
 
 use crate::animation::Animation;
 use crate::niri_render_elements;
+use crate::render_helpers::background_effect::{EffectAppearance, RenderParams, SnapshotOil};
+use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
+use crate::render_helpers::oil::{self, OilThrottle, OilThrottleFrame};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::shader_element::ShaderRenderElement;
 use crate::render_helpers::shaders::{mat3_uniform, ProgramType, Shaders};
@@ -61,6 +65,18 @@ pub struct ClosingWindow {
 
     /// Random seed for the shader.
     random_seed: f32,
+
+    /// The oil paint background effect, dissolving with the closing animation.
+    oil: Option<ClosingOil>,
+}
+
+#[derive(Debug)]
+struct ClosingOil {
+    snapshot: SnapshotOil,
+    max_fps: u8,
+    effect: RefCell<FramebufferEffect>,
+    throttle: Rc<OilThrottle>,
+    last_reveal: Cell<f32>,
 }
 
 niri_render_elements! {
@@ -94,6 +110,7 @@ impl AnimationState {
 }
 
 impl ClosingWindow {
+    #[allow(clippy::too_many_arguments)]
     pub fn new<E: RenderElement<GlesRenderer>>(
         renderer: &mut GlesRenderer,
         snapshot: RenderSnapshot<E, E>,
@@ -104,6 +121,14 @@ impl ClosingWindow {
         anim: Animation,
     ) -> anyhow::Result<Self> {
         let _span = tracy_client::span!("ClosingWindow::new");
+
+        let oil = snapshot.oil.map(|snapshot| ClosingOil {
+            snapshot,
+            max_fps: snapshot.max_fps,
+            effect: RefCell::new(FramebufferEffect::new()),
+            throttle: Rc::new(OilThrottle::default()),
+            last_reveal: Cell::new(-1.),
+        });
 
         let mut render_to_texture = |elements: Vec<E>| -> anyhow::Result<_> {
             let (texture, _sync_point, geo) = render_to_encompassing_texture(
@@ -154,6 +179,7 @@ impl ClosingWindow {
             blocked_out_buffer_offset,
             anim_state: AnimationState::new(blocker, anim),
             random_seed: fastrand::f32(),
+            oil,
         })
     }
 
@@ -174,6 +200,70 @@ impl ClosingWindow {
             AnimationState::Waiting { .. } => true,
             AnimationState::Animating(anim) => !anim.is_done(),
         }
+    }
+
+    /// Renders the oil paint background effect of the window, if it had one, dissolving it along
+    /// brush strokes with the closing animation.
+    ///
+    /// Goes underneath the element from [`Self::render()`].
+    pub fn render_oil(
+        &self,
+        view_rect: Rectangle<f64, Logical>,
+        scale: Scale<f64>,
+    ) -> Option<FramebufferEffectElement> {
+        let oil = self.oil.as_ref()?;
+
+        let progress = match &self.anim_state {
+            AnimationState::Waiting { .. } => 0.,
+            AnimationState::Animating(anim) => anim.clamped_value().clamp(0., 1.),
+        };
+        let reveal = 1. - progress as f32;
+        if reveal <= 0. {
+            return None;
+        }
+
+        let mut effect = oil.effect.borrow_mut();
+        if oil.last_reveal.get() != reveal {
+            oil.last_reveal.set(reveal);
+            effect.damage();
+        }
+
+        let next_recompute = oil.throttle.next_recompute(oil.max_fps);
+        if oil.throttle.is_pending() {
+            match next_recompute {
+                None => effect.damage(),
+                Some(next) => oil::request_catch_up(next),
+            }
+        }
+
+        let mut loc = self.pos;
+        loc.x -= view_rect.loc.x;
+        let geometry = Rectangle::new(loc, self.geo_size);
+        let radius = oil
+            .snapshot
+            .radius
+            .fit_to(geometry.size.w as f32, geometry.size.h as f32);
+        let params = RenderParams {
+            geometry,
+            subregion: None,
+            clip: Some((geometry, radius)),
+            scale: scale.x,
+        };
+
+        Some(effect.render(
+            None,
+            params,
+            None,
+            Some(oil.snapshot.options),
+            oil.snapshot.noise,
+            oil.snapshot.saturation,
+            None,
+            Some(OilThrottleFrame {
+                throttle: oil.throttle.clone(),
+                next_recompute,
+            }),
+            Some(EffectAppearance { reveal, alpha: 1. }),
+        ))
     }
 
     pub fn render(

@@ -19,7 +19,8 @@ use super::{
 use crate::animation::{Animation, Clock};
 use crate::layout::SizingMode;
 use crate::niri_render_elements;
-use crate::render_helpers::background_effect::BackgroundEffectElement;
+use crate::render_helpers::background_effect::{BackgroundEffectElement, SnapshotOil};
+use crate::render_helpers::oil::OilOptions;
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::{ClippedSurfaceRenderElement, RoundedCornerDamage};
 use crate::render_helpers::damage::ExtraDamage;
@@ -1544,10 +1545,30 @@ impl<W: LayoutElement> Tile<W> {
             blocked_out_contents,
             block_out_from: self.window.rules().block_out_from,
             size: self.animated_tile_size(),
+            oil: self.snapshot_oil(),
             texture: Default::default(),
             texture_with_blocked_out_bg: Default::default(),
             blocked_out_texture: Default::default(),
         }
+    }
+
+    /// The non-xray oil paint background effect of this tile, if any.
+    fn snapshot_oil(&self) -> Option<SnapshotOil> {
+        let effect = self.window.rules().background_effect;
+        let config = self.options.oil;
+        if effect.oil != Some(true) || effect.xray == Some(true) || config.off {
+            return None;
+        }
+
+        let mut options = OilOptions::from(config);
+        options.stroke = effect.oil_strength.unwrap_or(1.);
+        Some(SnapshotOil {
+            options,
+            max_fps: config.max_fps,
+            radius: self.window.geometry_corner_radius(),
+            noise: effect.noise.unwrap_or(config.noise) as f32,
+            saturation: effect.saturation.unwrap_or(config.saturation) as f32,
+        })
     }
 
     pub fn take_unmap_snapshot(&mut self) -> Option<TileRenderSnapshot> {

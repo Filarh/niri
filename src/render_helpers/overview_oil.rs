@@ -49,6 +49,7 @@ impl Effect {
         &mut self,
         config: &niri_config::Oil,
         params: RenderParams,
+        stroke: f64,
         appearance: EffectAppearance,
     ) -> FramebufferEffectElement {
         // Repaint when the appearance changes, e.g. as the overview opens.
@@ -70,11 +71,14 @@ impl Effect {
             next_recompute,
         };
 
+        let mut options = OilOptions::from(*config);
+        options.stroke = stroke;
+
         self.effect.render(
             None,
             params,
             None,
-            Some(OilOptions::from(*config)),
+            Some(options),
             config.noise as f32,
             config.saturation as f32,
             None,
@@ -110,8 +114,9 @@ impl OverviewOil {
             return;
         }
 
-        let backdrop_strength = config.overview_backdrop as f32;
-        let workspaces_strength = config.overview_workspaces as f32;
+        // Strengths are stroke lengths relative to the global setting; 0 disables.
+        let backdrop_strength = config.overview_backdrop;
+        let workspaces_strength = config.overview_workspaces;
 
         // Inside the cards.
         if workspaces_strength > 0. {
@@ -128,9 +133,9 @@ impl OverviewOil {
                 };
                 let appearance = EffectAppearance {
                     reveal: progress,
-                    alpha: workspaces_strength,
+                    alpha: 1.,
                 };
-                push(effect.render(config, params, appearance));
+                push(effect.render(config, params, workspaces_strength, appearance));
             }
         } else {
             inner.workspaces.clear();
@@ -161,9 +166,9 @@ impl OverviewOil {
             };
             let appearance = EffectAppearance {
                 reveal: progress,
-                alpha: backdrop_strength,
+                alpha: 1.,
             };
-            push(effect.render(config, params, appearance));
+            push(effect.render(config, params, backdrop_strength, appearance));
         } else {
             inner.backdrop = None;
         }

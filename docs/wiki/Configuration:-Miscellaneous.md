@@ -554,14 +554,14 @@ oil {
 
 #### `overview-backdrop` and `overview-workspaces`
 
-Strength of the oil paint effect in the [overview](./Overview.md), from `0` (off) to `1`.
+Strength of the oil paint effect in the [overview](./Overview.md), as the length of the brush strokes relative to the other oil settings, from `0` (off) to `4`.
 `overview-backdrop` applies to the backdrop around the workspaces, and `overview-workspaces` to the background visible inside the workspaces, where no windows cover it.
 The painting follows the overview opening and closing, and nothing is computed while the overview is closed.
 
 ```kdl
 oil {
-    overview-backdrop 1.0
-    overview-workspaces 0.5
+    overview-backdrop 2.0
+    overview-workspaces 0.6
 }
 ```
 

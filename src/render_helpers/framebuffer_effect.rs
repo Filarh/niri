@@ -236,7 +236,10 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             // If the oil recompute is throttled, keep showing the previous result, as long as it
             // still fits.
             if let Some(throttle) = &self.oil_throttle {
-                let previous_fits = inner.intermediate.as_ref().is_some_and(|t| t.size() == size);
+                let previous_fits = inner
+                    .intermediate
+                    .as_ref()
+                    .is_some_and(|t| t.size() == size);
                 if let (Some(next), true) = (throttle.next_recompute, previous_fits) {
                     throttle.throttle.skipped(next);
                     return Ok(());

@@ -27,6 +27,8 @@ uniform vec2 texel;
 uniform float radius;
 // Exponent controlling how strongly the low-variance sectors win.
 uniform float sharpness;
+// Length of the strokes relative to the default: stretches the kernel along the flow.
+uniform float stroke;
 
 // Tuning parameter for the eccentricity of the ellipse: smaller values stretch the kernel more
 // along the strokes, so that small features like text become strokes rather than blocks.
@@ -43,7 +45,7 @@ void main() {
     t = len > 0.0 ? t / len : vec2(0.0, 1.0);
     float anisotropy = tf.z;
 
-    float a = radius * clamp((ALPHA + anisotropy) / ALPHA, 0.1, 2.0);
+    float a = radius * stroke * clamp((ALPHA + anisotropy) / ALPHA, 0.1, 2.0);
     float b = radius * clamp(ALPHA / (ALPHA + anisotropy), 0.1, 2.0);
 
     // Half-extents of the bounding box of the rotated ellipse.

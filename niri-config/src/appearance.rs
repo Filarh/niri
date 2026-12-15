@@ -1115,9 +1115,9 @@ pub struct OilPart {
     #[knuffel(child, unwrap(argument))]
     pub reveal_ms: Option<u16>,
     #[knuffel(child, unwrap(argument))]
-    pub overview_backdrop: Option<FloatOrInt<0, 1>>,
+    pub overview_backdrop: Option<FloatOrInt<0, 4>>,
     #[knuffel(child, unwrap(argument))]
-    pub overview_workspaces: Option<FloatOrInt<0, 1>>,
+    pub overview_workspaces: Option<FloatOrInt<0, 4>>,
     #[knuffel(child, unwrap(argument))]
     pub noise: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
@@ -1154,6 +1154,8 @@ pub struct BackgroundEffectRule {
     #[knuffel(child, unwrap(argument))]
     pub oil: Option<bool>,
     #[knuffel(child, unwrap(argument))]
+    pub oil_strength: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
     pub noise: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
     pub saturation: Option<FloatOrInt<0, 1000>>,
@@ -1185,6 +1187,10 @@ pub struct BackgroundEffect {
     /// - `Some(true)`: always oil paint
     pub oil: Option<bool>,
 
+    /// Length of the oil paint strokes relative to the global setting: higher values give
+    /// longer, more painterly strokes.
+    pub oil_strength: Option<f64>,
+
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
 }
@@ -1192,6 +1198,10 @@ pub struct BackgroundEffect {
 impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
     fn merge_with(&mut self, part: &BackgroundEffectRule) {
         merge_clone_opt!((self, part), xray, blur, oil);
+
+        if let Some(x) = part.oil_strength {
+            self.oil_strength = Some(x.0);
+        }
 
         if let Some(x) = part.noise {
             self.noise = Some(x.0);
@@ -1464,7 +1474,7 @@ mod tests {
                 max-fps 0
                 mask-threshold 0.25
                 reveal-ms 0
-                overview-backdrop 1
+                overview-backdrop 2
                 overview-workspaces 0.5
                 saturation 1.2
             }
@@ -1472,6 +1482,7 @@ mod tests {
             window-rule {
                 background-effect {
                     oil true
+                    oil-strength 1.5
                 }
             }
 
@@ -1496,7 +1507,7 @@ mod tests {
                 max_fps: 0,
                 mask_threshold: 0.25,
                 reveal_ms: 0,
-                overview_backdrop: 1.,
+                overview_backdrop: 2.,
                 overview_workspaces: 0.5,
                 noise: 0.,
                 saturation: 1.2,
@@ -1512,6 +1523,7 @@ mod tests {
             BackgroundEffect {
                 xray: Some(false),
                 oil: Some(true),
+                oil_strength: Some(1.5),
                 ..Default::default()
             }
         );

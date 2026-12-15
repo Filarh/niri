@@ -37,6 +37,8 @@ uniform float levels;
 uniform sampler2D noise;
 // Direction of the long axis of the surface, for strokes where there is no clear flow.
 uniform vec2 long_axis;
+// Length of the strokes relative to the default.
+uniform float stroke;
 
 const float SQRT_HALF = 0.7071068;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -106,7 +108,7 @@ void main() {
     float alpha = src.a;
 
     // Bristles: noise cells of 1.2 px integrated over about 24 px along the stroke.
-    float bristles = lic(px / 1.2, t, 3.3);
+    float bristles = lic(px / 1.2, t, 3.3 * stroke);
 
     if (levels > 0.0) {
         // Quantize the luminance in a perceptual-ish (gamma 2) space so that gradients become
@@ -127,8 +129,8 @@ void main() {
         // Paint ridges: noise cells of 5 px integrated over about 40 px, sampled on both sides
         // along the light direction to get the slope.
         vec2 light = vec2(-SQRT_HALF, -SQRT_HALF) * 1.5;
-        float ridge_lit = lic((px + light) / 5.0, t, 1.33);
-        float ridge_shadow = lic((px - light) / 5.0, t, 1.33);
+        float ridge_lit = lic((px + light) / 5.0, t, 1.33 * stroke);
+        float ridge_shadow = lic((px - light) / 5.0, t, 1.33 * stroke);
 
         float streak = (bristles - 0.5) * 0.3;
         float relief = (ridge_lit - ridge_shadow) * 0.5;

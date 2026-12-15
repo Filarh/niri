@@ -20,6 +20,7 @@ use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::SizingMode;
 use crate::niri_render_elements;
+use crate::render_helpers::framebuffer_effect::FramebufferEffectElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
@@ -99,6 +100,7 @@ niri_render_elements! {
         Tile = TileRenderElement<R>,
         ClosingWindow = ClosingWindowRenderElement,
         TabIndicator = TabIndicatorRenderElement,
+        ClosingWindowOil = FramebufferEffectElement,
     }
 }
 
@@ -2912,6 +2914,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         for closing in self.closing_windows.iter().rev() {
             let elem = closing.render(ctx.as_gles(), view_rect, scale);
             push(elem.into());
+            if let Some(elem) = closing.render_oil(view_rect, scale) {
+                push(elem.into());
+            }
         }
 
         if self.columns.is_empty() {

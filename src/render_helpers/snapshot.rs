@@ -7,6 +7,7 @@ use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use super::{render_to_encompassing_texture, ToRenderElement};
+use crate::render_helpers::background_effect::SnapshotOil;
 use crate::render_helpers::{RenderCtx, RenderTarget};
 
 /// Snapshot of a render.
@@ -33,6 +34,9 @@ pub struct RenderSnapshot<C, B> {
 
     /// Visual size of the element at the point of the snapshot.
     pub size: Size<f64, Logical>,
+
+    /// The oil paint background effect the element had, to keep it during a closing animation.
+    pub oil: Option<SnapshotOil>,
 
     /// Contents rendered into a texture (lazily).
     pub texture: OnceCell<Option<(GlesTexture, Rectangle<i32, Physical>)>>,

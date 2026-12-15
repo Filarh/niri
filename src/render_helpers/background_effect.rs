@@ -18,10 +18,9 @@ use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::damage::ExtraDamage;
 use crate::render_helpers::effect_buffer::EffectFilter;
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
-use crate::render_helpers::oil;
 use crate::render_helpers::oil::{OilOptions, OilThrottle, OilThrottleFrame};
 use crate::render_helpers::xray::{XrayElement, XrayPos};
-use crate::render_helpers::RenderCtx;
+use crate::render_helpers::{oil, RenderCtx};
 use crate::utils::region::TransformedRegion;
 use crate::utils::surface_geo;
 
@@ -55,6 +54,7 @@ const REVEAL_FRAME_GAP: u64 = 4;
 pub struct Options {
     pub blur: bool,
     pub oil: bool,
+    pub oil_strength: Option<f64>,
     pub xray: bool,
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
@@ -68,6 +68,16 @@ impl Options {
             || self.noise.is_some_and(|x| x > 0.)
             || self.saturation.is_some_and(|x| x != 1.)
     }
+}
+
+/// A non-xray oil paint effect kept in a render snapshot, e.g. for a closing window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnapshotOil {
+    pub options: OilOptions,
+    pub max_fps: u8,
+    pub radius: CornerRadius,
+    pub noise: f32,
+    pub saturation: f32,
 }
 
 /// How much of an effect is shown, for painting it in and out.
@@ -256,6 +266,7 @@ impl BackgroundEffect {
         let mut options = Options {
             blur,
             oil: effect.oil == Some(true),
+            oil_strength: effect.oil_strength,
             xray: effect.xray == Some(true),
             noise: effect.noise,
             saturation: effect.saturation,
@@ -361,7 +372,11 @@ impl BackgroundEffect {
         let damage = self.damage.render(params.geometry);
 
         let blur = self.options.blur && !self.blur_config.off && !oil;
-        let oil_options = oil.then_some(OilOptions::from(self.oil_config));
+        let oil_options = oil.then(|| {
+            let mut options = OilOptions::from(self.oil_config);
+            options.stroke = self.options.oil_strength.unwrap_or(1.);
+            options
+        });
         let blur_options = blur.then_some(BlurOptions::from(self.blur_config));
         let filter = if oil {
             EffectFilter::Oil

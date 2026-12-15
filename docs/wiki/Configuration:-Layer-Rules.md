@@ -239,6 +239,7 @@ Override the background effect options for this surface.
 - `xray`: set to `true` to enable the xray effect, or `false` to disable it.
 - `blur`: set to `true` to enable blur behind this surface, or `false` to force-disable it.
 - `oil`: set to `true` to repaint the background behind this surface as an oil painting (<sup>Since: next release</sup>). Takes precedence over `blur`.
+- `oil-strength`: length of the oil paint brush strokes behind this surface, relative to the global [`oil`](./Configuration:-Miscellaneous.md#oil) settings, from `0` to `4` (<sup>Since: next release</sup>). Values above `1` give longer, more painterly strokes.
 - `noise`: amount of pixel noise added to the background (helps with color banding from blur).
 - `saturation`: color saturation of the background (`0` is desaturated, `1` is normal, `2` is 200% saturation).
 
