@@ -149,6 +149,8 @@ impl State {
             } else {
                 // The surface remains mapped.
                 if let Some(mapped) = self.niri.mapped_layer_surfaces.get_mut(layer) {
+                    mapped.on_commit();
+
                     // Check if the layer changed.
                     if mapped.take_recompute_rules_on_commit() {
                         let config = self.niri.config.borrow();

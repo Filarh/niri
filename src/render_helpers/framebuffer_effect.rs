@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use glam::{Mat3, Vec2};
@@ -9,7 +10,9 @@ use smithay::backend::renderer::gles::{
     ffi, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform,
 };
 use smithay::backend::renderer::utils::CommitCounter;
-use smithay::backend::renderer::{Frame as _, FrameContext, Offscreen, Texture as _};
+use smithay::backend::renderer::{
+    ContextId, Frame as _, FrameContext, Offscreen, Renderer as _, Texture as _,
+};
 use smithay::gpu_span_location;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
@@ -28,6 +31,8 @@ use crate::utils::region::TransformedRegion;
 pub struct FramebufferEffect {
     id: Id,
     commit: CommitCounter,
+    /// Storage that outlives the element, see [`Self::new_persistent()`].
+    persistent: Option<Rc<RefCell<Option<Inner>>>>,
 }
 
 #[derive(Debug)]
@@ -39,6 +44,7 @@ pub struct FramebufferEffectElement {
     corner_radius: CornerRadius,
     subregion: Option<TransformedRegion>,
     scale: f32,
+    persistent: Option<Rc<RefCell<Option<Inner>>>>,
     blur_options: Option<BlurOptions>,
     oil_options: Option<OilOptions>,
     noise: f32,
@@ -70,6 +76,16 @@ impl FramebufferEffect {
         Self {
             id: Id::new(),
             commit: CommitCounter::default(),
+            persistent: None,
+        }
+    }
+
+    /// Creates an effect whose result is kept while its element isn't rendered, e.g. while the
+    /// overview is closed, rather than in the damage tracker's cache, which drops it.
+    pub fn new_persistent() -> Self {
+        Self {
+            persistent: Some(Rc::new(RefCell::new(None))),
+            ..Self::new()
         }
     }
 
@@ -107,6 +123,7 @@ impl FramebufferEffect {
             corner_radius,
             subregion: params.subregion,
             scale: params.scale as f32,
+            persistent: self.persistent.clone(),
             blur_options,
             oil_options,
             noise,
@@ -193,10 +210,26 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
 
             let mut guard = frame.renderer();
 
-            let inner = cache
-                .get_or_insert::<RefCell<Inner>, _>(|| RefCell::new(Inner::new(guard.as_mut())));
-            let mut inner = inner.borrow_mut();
-            let inner = &mut *inner;
+            let mut persistent_guard;
+            let mut cache_guard;
+            let inner: &mut Inner = if let Some(persistent) = &self.persistent {
+                persistent_guard = persistent.borrow_mut();
+                let renderer = guard.as_mut();
+                let context_id = renderer.context_id();
+                if persistent_guard
+                    .as_ref()
+                    .is_some_and(|inner| !inner.is_for(&context_id))
+                {
+                    *persistent_guard = None;
+                }
+                persistent_guard.get_or_insert_with(|| Inner::new(renderer))
+            } else {
+                let cell = cache.get_or_insert::<RefCell<Inner>, _>(|| {
+                    RefCell::new(Inner::new(guard.as_mut()))
+                });
+                cache_guard = cell.borrow_mut();
+                &mut cache_guard
+            };
 
             // We want clamp-to-edge behavior for out-of-bounds pixels. However, glBlitFramebuffer
             // seems to skip out-of-bounds pixels, even though my reading of the docs suggests
@@ -409,14 +442,24 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
         _opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        let Some(cache) = cache else {
-            return Ok(());
+        let mut persistent_guard;
+        let mut cache_guard;
+        let inner: &mut Inner = if let Some(persistent) = &self.persistent {
+            persistent_guard = persistent.borrow_mut();
+            let Some(inner) = persistent_guard.as_mut() else {
+                return Ok(());
+            };
+            inner
+        } else {
+            let Some(cache) = cache else {
+                return Ok(());
+            };
+            let Some(cell) = cache.get::<RefCell<Inner>>() else {
+                return Ok(());
+            };
+            cache_guard = cell.borrow_mut();
+            &mut cache_guard
         };
-        let Some(inner) = cache.get::<RefCell<Inner>>() else {
-            return Ok(());
-        };
-        let mut inner = inner.borrow_mut();
-        let inner = &mut *inner;
 
         let Some(texture) = inner.intermediate.clone() else {
             return Ok(());
@@ -630,6 +673,11 @@ impl<'render> RenderElement<TtyRenderer<'render>> for FramebufferEffectElement {
 }
 
 impl Inner {
+    /// Whether this was created for the renderer with `context_id`.
+    fn is_for(&self, context_id: &ContextId<GlesTexture>) -> bool {
+        self.oil.as_ref().is_none_or(|oil| oil.context_id() == *context_id)
+    }
+
     fn new(renderer: &mut GlesRenderer) -> Self {
         Inner {
             framebuffer: None,

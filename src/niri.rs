@@ -4743,12 +4743,34 @@ impl Niri {
                 .map(|(ws, geo)| (ws.id(), geo))
                 .collect();
             let output_size = output_size(output);
+            let scale = output.current_scale().fractional_scale();
+
+            // Identify the backdrop contents, so that the effect is recomputed when they change.
+            let backdrop_key = {
+                use std::hash::{Hash as _, Hasher as _};
+                let mut hasher = std::hash::DefaultHasher::new();
+                for surface in layer_map.layers_on(Layer::Background) {
+                    if let Some(mapped) = self.mapped_layer_surfaces.get(surface) {
+                        surface.wl_surface().id().hash(&mut hasher);
+                        mapped.commits().hash(&mut hasher);
+                        if let Some(geo) = layer_map.layer_geometry(surface) {
+                            (geo.loc.x, geo.loc.y, geo.size.w, geo.size.h).hash(&mut hasher);
+                        }
+                    }
+                }
+                state.backdrop_buffer.color().components().map(f32::to_bits).hash(&mut hasher);
+                (output_size.w.to_bits(), output_size.h.to_bits(), scale.to_bits())
+                    .hash(&mut hasher);
+                hasher.finish()
+            };
+
             state.overview_oil.render(
                 &oil_config,
                 output_size,
-                output.current_scale().fractional_scale(),
+                scale,
                 &cards,
                 progress,
+                backdrop_key,
                 &mut |elem| push(elem.into()),
             );
         }
