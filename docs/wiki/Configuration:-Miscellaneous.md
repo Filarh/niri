@@ -464,6 +464,7 @@ oil {
 The filter runs on the background downsampled by this factor.
 The result is then upscaled with an edge-preserving step that keeps the edges between paint patches crisp, and the brush texture is added at full resolution.
 Downsampling by `2` makes the filter about four times cheaper.
+Thin surfaces, like bars, are always filtered at full resolution, since that is cheap for them.
 
 The GPU cost of the filter grows with the square of `radius / downsample`, which is capped at `8`.
 
