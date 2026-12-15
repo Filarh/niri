@@ -43,6 +43,8 @@ pub struct BackgroundEffect {
     reveal_since: Option<Instant>,
     /// Frame when the oil effect was last rendered.
     reveal_last_frame: oil::FrameId,
+    /// Area of the effect in the last frame, to tell when a surface suddenly grows.
+    reveal_last_area: f64,
     /// Appearance of the oil effect in the last rendered frame.
     last_appearance: EffectAppearance,
 }
@@ -226,6 +228,7 @@ impl BackgroundEffect {
             oil_throttle: Rc::new(OilThrottle::default()),
             reveal_since: None,
             reveal_last_frame: oil::FrameId::default(),
+            reveal_last_area: 0.,
             last_appearance: EffectAppearance::default(),
         }
     }
@@ -293,15 +296,19 @@ impl BackgroundEffect {
     ///
     /// The effect paints in along brush strokes over `reveal-ms` when it appears, and follows
     /// `reveal_override` (e.g. a window opening animation or the overview progress) if given.
-    fn oil_appearance(&mut self, reveal_override: Option<f32>) -> EffectAppearance {
+    fn oil_appearance(&mut self, reveal_override: Option<f32>, area: f64) -> EffectAppearance {
         let now = Instant::now();
         let frame = oil::current_frame();
 
-        // Paint in again if the effect missed a frame on its output, i.e. it was hidden.
-        if self.reveal_since.is_none() || !frame.follows(self.reveal_last_frame) {
+        // Paint in again if the effect missed a frame on its output, i.e. it was hidden, or if
+        // the surface suddenly grew a lot, e.g. a pop-up that maps small and then gets its
+        // contents, or that swaps its contents for bigger ones.
+        let grew = area > self.reveal_last_area * 1.5;
+        if self.reveal_since.is_none() || !frame.follows(self.reveal_last_frame) || grew {
             self.reveal_since = Some(now);
         }
         self.reveal_last_frame = frame;
+        self.reveal_last_area = area;
 
         let mut reveal = 1.;
         let duration = Duration::from_millis(u64::from(self.oil_config.reveal_ms));
@@ -363,7 +370,8 @@ impl BackgroundEffect {
             // Oil was the only requested effect.
             return;
         }
-        let appearance = oil.then(|| self.oil_appearance(reveal_override));
+        let area = params.geometry.size.w * params.geometry.size.h;
+        let appearance = oil.then(|| self.oil_appearance(reveal_override, area));
         let damage = self.damage.render(params.geometry);
 
         let blur = self.options.blur && !self.blur_config.off && !oil;
