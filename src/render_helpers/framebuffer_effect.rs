@@ -231,8 +231,8 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             // still fits.
             if let Some(throttle) = &self.oil_throttle {
                 let previous_fits = inner.intermediate.as_ref().is_some_and(|t| t.size() == size);
-                if !throttle.may_recompute && previous_fits {
-                    throttle.throttle.skipped();
+                if let (Some(next), true) = (throttle.next_recompute, previous_fits) {
+                    throttle.throttle.skipped(next);
                     return Ok(());
                 }
             }

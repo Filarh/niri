@@ -510,7 +510,7 @@ oil {
 #### `max-fps`
 
 The maximum rate at which the oil painting follows the contents behind a surface, when they change continuously (for example, a video or a window being dragged behind a panel).
-In between, the previous painting is reused, and once the contents stop changing, the painting catches up with them.
+In between, the previous painting is reused, and once the contents stop changing, a single extra frame lets the painting catch up with them.
 A painting doesn't need to follow at the full frame rate, and this makes the effect much cheaper.
 Set to `0` to recompute on every frame.
 
