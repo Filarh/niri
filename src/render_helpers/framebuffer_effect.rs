@@ -14,7 +14,7 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
-use crate::render_helpers::background_effect::RenderParams;
+use crate::render_helpers::background_effect::{bind_mask, unbind_mask, EffectMask, RenderParams};
 use crate::render_helpers::blur::{Blur, BlurOptions};
 use crate::render_helpers::oil::{Oil, OilOptions};
 use crate::render_helpers::renderer::AsGlesFrame as _;
@@ -40,6 +40,7 @@ pub struct FramebufferEffectElement {
     oil_options: Option<OilOptions>,
     noise: f32,
     saturation: f32,
+    mask: Option<EffectMask>,
 }
 
 #[derive(Debug)]
@@ -64,6 +65,7 @@ impl FramebufferEffect {
         self.commit.increment();
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
         ns: Option<usize>,
@@ -72,6 +74,7 @@ impl FramebufferEffect {
         oil_options: Option<OilOptions>,
         noise: f32,
         saturation: f32,
+        mask: Option<EffectMask>,
     ) -> FramebufferEffectElement {
         let (clip_geo, corner_radius) = params
             .clip
@@ -94,6 +97,7 @@ impl FramebufferEffect {
             oil_options,
             noise,
             saturation,
+            mask,
         }
     }
 }
@@ -416,6 +420,46 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             src_loc + clamp_offset.to_f64().upscale(dst_to_src).to_logical(1.),
             clamped_dst.size.to_f64().upscale(dst_to_src).to_logical(1.),
         );
+
+        if let Some(mask) = &self.mask {
+            let program = Shaders::get_from_frame(frame)
+                .postprocess_clip_and_mask
+                .clone();
+            let Some(program) = program else {
+                // Without the mask shader, draw nothing rather than paint over transparent
+                // parts of the surface.
+                return Ok(());
+            };
+
+            let [a, b, c, d, e, f, g] = self.compute_uniforms(crop, frame.transformation());
+            let uniforms = [
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                g,
+                Uniform::new("niri_mask", 1i32),
+                mat3_uniform("geo_to_mask", mask.geo_to_mask),
+            ];
+
+            bind_mask(frame, mask)?;
+            let res = frame.render_texture_from_to(
+                texture,
+                Rectangle::from_size(texture.size().to_f64()),
+                clamped_dst,
+                damage,
+                &[],
+                // The intermediate texture has the same transform as the frame.
+                frame.transformation().invert(),
+                1.,
+                Some(&program),
+                &uniforms,
+            );
+            unbind_mask(frame)?;
+            return res;
+        }
 
         let program = Shaders::get_from_frame(frame).postprocess_and_clip.clone();
         let uniforms = program

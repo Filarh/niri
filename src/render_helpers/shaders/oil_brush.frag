@@ -2,10 +2,11 @@
 
 // Final oil paint pass, at full resolution.
 //
-// 1. Upsamples the Kuwahara result, which is computed at a reduced resolution. For every pixel,
-//    out of the four nearest low-resolution results, it picks the one closest in color to the
-//    (bilinearly sampled) downsampled source. Since the Kuwahara result consists of flat patches,
-//    this keeps the edges between the patches crisp, without the smear of a bilinear upscale.
+// 1. Upsamples the Kuwahara result, which is computed at a reduced resolution, with a soft best
+//    match: the four nearest low-resolution results are weighted bilinearly, but the ones much
+//    further in color from the (bilinearly upsampled) source than the closest one are dropped.
+//    Since the Kuwahara result consists of flat patches, this is smooth inside the patches and
+//    keeps the edges between them crisp, without the smear of a bilinear upscale.
 //
 // 2. Adds a brush texture with line integral convolution: noise integrated along the local stroke
 //    direction. Fine noise gives bristle streaks, and coarse noise gives the paint ridges of
@@ -36,6 +37,7 @@ uniform float levels;
 uniform sampler2D noise;
 
 const float SQRT_HALF = 0.7071068;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 // Value noise with lattice cells of 1 unit, from the repeating noise texture.
 float value_noise(vec2 p) {
@@ -51,47 +53,60 @@ float lic(vec2 p, vec2 t, float spacing) {
     return clamp((sum / 9.0 - 0.5) * 2.8 + 0.5, 0.0, 1.0);
 }
 
-vec4 closest(vec4 best, vec4 candidate, vec3 src, inout float best_dist) {
-    vec3 diff = candidate.rgb - src;
-    float dist = dot(diff, diff);
-    if (dist < best_dist) {
-        best_dist = dist;
-        return candidate;
-    }
-    return best;
-}
-
 void main() {
     vec4 src = texture2D(tex, v_coords);
-    vec3 ref = texture2D(small, v_coords).rgb;
 
-    // Centers of the four nearest reduced-resolution texels.
-    vec2 base = (floor(v_coords / small_texel - 0.5) + 0.5) * small_texel;
-    float best_dist = 1e30;
-    vec4 color = vec4(0.0);
-    color = closest(color, texture2D(filtered, base), ref, best_dist);
-    color = closest(color, texture2D(filtered, base + vec2(small_texel.x, 0.0)), ref, best_dist);
-    color = closest(color, texture2D(filtered, base + vec2(0.0, small_texel.y)), ref, best_dist);
-    color = closest(color, texture2D(filtered, base + small_texel), ref, best_dist);
+    vec2 t = texture2D(tfm, v_coords).xy * 2.0 - 1.0;
+    float len = length(t);
+    t = len > 0.0 ? t / len : vec2(0.0, 1.0);
+
+    // Position in pixels.
+    vec2 px = v_coords / texel;
+
+    // Reference color from the bilinearly upsampled source, looked up with a jitter along the
+    // stroke direction so that patch edges look like brush edges rather than a pixel grid.
+    vec2 jitter = t * (value_noise(px / 3.0) - 0.5) * 3.0 * texel;
+    vec3 ref = texture2D(small, v_coords + jitter).rgb;
+
+    // The four nearest reduced-resolution texels and their bilinear weights.
+    vec2 pos = v_coords / small_texel - 0.5;
+    vec2 f = fract(pos);
+    vec2 base = (floor(pos) + 0.5) * small_texel;
+    vec4 c0 = texture2D(filtered, base);
+    vec4 c1 = texture2D(filtered, base + vec2(small_texel.x, 0.0));
+    vec4 c2 = texture2D(filtered, base + vec2(0.0, small_texel.y));
+    vec4 c3 = texture2D(filtered, base + small_texel);
+    vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+
+    // Soft best match: candidates that are much further from the reference color than the best
+    // one get no weight. Inside a flat patch all candidates are close, giving a smooth bilinear
+    // result; at patch boundaries the closest side wins, giving a crisp edge.
+    vec3 d0 = c0.rgb - ref;
+    vec3 d1 = c1.rgb - ref;
+    vec3 d2 = c2.rgb - ref;
+    vec3 d3 = c3.rgb - ref;
+    vec4 dist = vec4(dot(d0, d0), dot(d1, d1), dot(d2, d2), dot(d3, d3));
+    float best = min(min(dist.x, dist.y), min(dist.z, dist.w));
+    w *= exp(-(dist - best) * 400.0);
+    w /= max(w.x + w.y + w.z + w.w, 1e-6);
+    vec4 color = c0 * w.x + c1 * w.y + c2 * w.z + c3 * w.w;
 
     vec3 rgb = color.rgb;
     float alpha = src.a;
 
     if (levels > 0.0) {
-        // Quantize in a perceptual-ish (gamma 2) space so that gradients become flat patches.
-        vec3 straight = alpha > 0.0 ? rgb / alpha : rgb;
-        vec3 q = floor(sqrt(clamp(straight, 0.0, 1.0)) * levels + 0.5) / levels;
-        rgb = q * q * alpha;
+        // Quantize the luminance in a perceptual-ish (gamma 2) space so that gradients become
+        // flat patches. The chroma is kept: quantizing channels separately shifts the hue of
+        // low-saturation colors.
+        float luma = dot(rgb, LUMA);
+        if (luma > 0.0 && alpha > 0.0) {
+            float level = sqrt(clamp(luma / alpha, 0.0, 1.0));
+            float q = max(floor(level * levels + 0.5) / levels, 0.5 / levels);
+            rgb *= q * q * alpha / luma;
+        }
     }
 
     if (brush > 0.0) {
-        vec2 t = texture2D(tfm, v_coords).xy * 2.0 - 1.0;
-        float len = length(t);
-        t = len > 0.0 ? t / len : vec2(0.0, 1.0);
-
-        // Position in pixels.
-        vec2 px = v_coords / texel;
-
         // Bristles: noise cells of 1.2 px integrated over about 24 px.
         float bristles = lic(px / 1.2, t, 2.5);
 

@@ -26,6 +26,12 @@ uniform vec2 geo_size;
 uniform vec4 corner_radius;
 uniform mat3 input_to_geo;
 
+#if defined(NIRI_MASK)
+// Mask by the alpha of another texture, e.g. the surface that a background effect is under.
+uniform sampler2D niri_mask;
+uniform mat3 geo_to_mask;
+#endif
+
 float niri_rounding_alpha(vec2 coords, vec2 size, vec4 corner_radius);
 vec4 postprocess(vec4 color);
 
@@ -47,6 +53,18 @@ void main() {
         // Apply corner rounding inside geometry.
         color = color * niri_rounding_alpha(coords_geo.xy * geo_size, geo_size, corner_radius);
     }
+
+#if defined(NIRI_MASK)
+    vec3 coords_mask = geo_to_mask * coords_geo;
+    if (coords_mask.x < 0.0 || 1.0 < coords_mask.x || coords_mask.y < 0.0 || 1.0 < coords_mask.y) {
+        color = vec4(0.0);
+    } else {
+        // Fully apply wherever the mask is not (nearly) transparent, with a short ramp to keep
+        // antialiased edges smooth.
+        float mask = texture2D(niri_mask, coords_mask.xy).a;
+        color = color * clamp(mask * 32.0, 0.0, 1.0);
+    }
+#endif
 
     // Apply final alpha and tint.
     color = color * alpha;

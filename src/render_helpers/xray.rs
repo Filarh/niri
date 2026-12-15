@@ -14,7 +14,7 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
-use crate::render_helpers::background_effect::RenderParams;
+use crate::render_helpers::background_effect::{bind_mask, unbind_mask, EffectMask, RenderParams};
 use crate::render_helpers::effect_buffer::{EffectBuffer, EffectFilter};
 use crate::render_helpers::renderer::AsGlesFrame as _;
 use crate::render_helpers::shaders::{mat3_uniform, Shaders};
@@ -81,6 +81,7 @@ pub struct XrayElement {
     saturation: f32,
     bg_color: Color32F,
     program: Option<GlesTexProgram>,
+    mask: Option<EffectMask>,
 }
 
 impl Xray {
@@ -102,9 +103,15 @@ impl Xray {
         filter: EffectFilter,
         noise: f32,
         saturation: f32,
+        mask: Option<EffectMask>,
         push: &mut dyn FnMut(XrayElement),
     ) {
-        let program = Shaders::get(ctx.renderer).postprocess_and_clip.clone();
+        let shaders = Shaders::get(ctx.renderer);
+        let program = if mask.is_some() {
+            shaders.postprocess_clip_and_mask.clone()
+        } else {
+            shaders.postprocess_and_clip.clone()
+        };
 
         let zoom = xray_pos.zoom;
         let pos_in_backdrop = xray_pos.pos_in_backdrop.upscale(zoom);
@@ -202,6 +209,7 @@ impl Xray {
                     saturation,
                     bg_color: *bg_color,
                     program: program.clone(),
+                    mask: mask.clone(),
                 };
                 push(elem);
             }
@@ -252,6 +260,7 @@ impl Xray {
                 saturation,
                 bg_color: self.backdrop_color,
                 program: program.clone(),
+                mask: mask.clone(),
             };
             push(elem);
         }
@@ -338,6 +347,43 @@ impl RenderElement<GlesRenderer> for XrayElement {
         } else {
             damage
         };
+
+        if let Some(mask) = &self.mask {
+            let Some(program) = &self.program else {
+                // Without the mask shader, draw nothing rather than paint over transparent
+                // parts of the surface.
+                return Ok(());
+            };
+
+            let [a, b, c, d, e, f, g] = self.compute_uniforms();
+            let uniforms = [
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                g,
+                Uniform::new("niri_mask", 1i32),
+                mat3_uniform("geo_to_mask", mask.geo_to_mask),
+            ];
+
+            bind_mask(frame, mask)?;
+            let res = frame.render_texture_from_to(
+                &texture,
+                src,
+                dst,
+                damage,
+                // FIXME: opaque regions need to be filtered like damage.
+                &[],
+                Transform::Normal,
+                1.,
+                Some(program),
+                &uniforms,
+            );
+            unbind_mask(frame)?;
+            return res;
+        }
 
         let uniforms = self.program.is_some().then(|| self.compute_uniforms());
         let uniforms = uniforms.as_ref().map_or(&[][..], |x| &x[..]);
