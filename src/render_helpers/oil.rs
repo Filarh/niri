@@ -3,13 +3,14 @@
 //! The filter runs in a small fixed number of passes:
 //!
 //! 1. Downsample the source by `downsample` (skipped when it's 1).
-//! 2. Compute the structure tensor on the downsampled image.
+//! 2. Compute the structure tensor.
 //! 3. Smooth the structure tensor and derive the local orientation and anisotropy.
-//! 4. Run the anisotropic Kuwahara filter and add the brush texture at full resolution, sampling
-//!    the source every `downsample` pixels.
+//! 4. Run the anisotropic Kuwahara filter.
+//! 5. At full resolution, upsample the result with an edge-preserving best-match step and add the
+//!    brush texture.
 //!
-//! Only the orientation is computed at a reduced resolution: it varies smoothly anyway, while the
-//! final pass needs the full resolution to keep the edges between paint patches crisp.
+//! Passes 2 to 4 run at the reduced resolution, which is where most of the cost is. The last pass
+//! keeps the edges between paint patches crisp and the brush texture fine-grained.
 
 use std::cmp::max;
 use std::rc::Rc;
@@ -23,8 +24,9 @@ use smithay::utils::{Buffer, Size};
 
 use crate::render_helpers::shaders::Shaders;
 
-/// Maximum kernel radius in samples, matches `MAX_EXTENT / 2` in `oil_kuwahara.frag`.
-const MAX_RADIUS_SAMPLES: f32 = 8.;
+/// Maximum kernel radius in reduced-resolution texels, matches `MAX_EXTENT / 2` in
+/// `oil_kuwahara.frag`.
+const MAX_RADIUS_TEXELS: f32 = 8.;
 /// Maximum downsampling factor.
 const MAX_DOWNSAMPLE: u8 = 4;
 
@@ -47,6 +49,8 @@ struct OilTextures {
     tensor: GlesTexture,
     /// Smoothed orientation and anisotropy.
     tfm: GlesTexture,
+    /// Kuwahara result.
+    filtered: GlesTexture,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,10 +79,10 @@ impl From<niri_config::Oil> for OilOptions {
 }
 
 impl OilOptions {
-    /// Kernel radius in samples.
-    fn radius_samples(&self) -> f32 {
-        let samples = f32::from(self.radius.max(1)) / self.downsample() as f32;
-        samples.clamp(1., MAX_RADIUS_SAMPLES)
+    /// Kernel radius in reduced-resolution texels.
+    fn radius_texels(&self) -> f32 {
+        let texels = f32::from(self.radius.max(1)) / self.downsample() as f32;
+        texels.clamp(1., MAX_RADIUS_TEXELS)
     }
 
     fn downsample(&self) -> i32 {
@@ -95,6 +99,7 @@ struct OilProgramInner {
     tensor: OilProgramInternal,
     tfm: OilProgramInternal,
     kuwahara: OilProgramInternal,
+    brush: OilProgramInternal,
 }
 
 #[derive(Debug)]
@@ -102,10 +107,11 @@ struct OilProgramInternal {
     program: ffi::types::GLuint,
     uniform_tex: ffi::types::GLint,
     uniform_tfm: ffi::types::GLint,
+    uniform_filtered: ffi::types::GLint,
     uniform_texel: ffi::types::GLint,
+    uniform_small_texel: ffi::types::GLint,
     uniform_offset: ffi::types::GLint,
     uniform_radius: ffi::types::GLint,
-    uniform_sample_step: ffi::types::GLint,
     uniform_sharpness: ffi::types::GLint,
     uniform_brush: ffi::types::GLint,
     attrib_vert: ffi::types::GLint,
@@ -119,10 +125,11 @@ unsafe fn compile_program(gl: &ffi::Gles2, src: &str) -> Result<OilProgramIntern
         program,
         uniform_tex: gl.GetUniformLocation(program, c"tex".as_ptr()),
         uniform_tfm: gl.GetUniformLocation(program, c"tfm".as_ptr()),
+        uniform_filtered: gl.GetUniformLocation(program, c"filtered".as_ptr()),
         uniform_texel: gl.GetUniformLocation(program, c"texel".as_ptr()),
+        uniform_small_texel: gl.GetUniformLocation(program, c"small_texel".as_ptr()),
         uniform_offset: gl.GetUniformLocation(program, c"offset".as_ptr()),
         uniform_radius: gl.GetUniformLocation(program, c"radius".as_ptr()),
-        uniform_sample_step: gl.GetUniformLocation(program, c"sample_step".as_ptr()),
         uniform_sharpness: gl.GetUniformLocation(program, c"sharpness".as_ptr()),
         uniform_brush: gl.GetUniformLocation(program, c"brush".as_ptr()),
         attrib_vert: gl.GetAttribLocation(program, c"vert".as_ptr()),
@@ -141,11 +148,14 @@ impl OilProgram {
                     .context("error compiling oil_tfm shader")?;
                 let kuwahara = compile_program(gl, include_str!("shaders/oil_kuwahara.frag"))
                     .context("error compiling oil_kuwahara shader")?;
+                let brush = compile_program(gl, include_str!("shaders/oil_brush.frag"))
+                    .context("error compiling oil_brush shader")?;
                 Ok(Self(Rc::new(OilProgramInner {
                     down,
                     tensor,
                     tfm,
                     kuwahara,
+                    brush,
                 })))
             })
             .context("error making GL context current")?
@@ -157,6 +167,7 @@ impl OilProgram {
             gl.DeleteProgram(self.0.tensor.program);
             gl.DeleteProgram(self.0.tfm.program);
             gl.DeleteProgram(self.0.kuwahara.program);
+            gl.DeleteProgram(self.0.brush.program);
         })
     }
 }
@@ -213,6 +224,7 @@ impl Oil {
                 small: downsample.then(|| create(small)).transpose()?,
                 tensor: create(small)?,
                 tfm: create(small)?,
+                filtered: create(small)?,
             });
         }
 
@@ -254,8 +266,7 @@ impl Oil {
         let textures = &*textures;
 
         let program = &self.program.0;
-        let radius = options.radius_samples();
-        let sample_step = options.downsample() as f32;
+        let radius = options.radius_texels();
         let sharpness = options.sharpness as f32;
         let brush = options.brush as f32;
 
@@ -273,7 +284,7 @@ impl Oil {
             let texel = [1. / small.w as f32, 1. / small.h as f32];
 
             // 1. Downsample.
-            let tensor_src = if let Some(small_tex) = &textures.small {
+            let small_src = if let Some(small_tex) = &textures.small {
                 let p = &program.down;
                 gl.UseProgram(p.program);
                 // A quarter of a destination pixel.
@@ -288,7 +299,7 @@ impl Oil {
             let p = &program.tensor;
             gl.UseProgram(p.program);
             gl.Uniform2f(p.uniform_texel, texel[0], texel[1]);
-            draw(gl, p, &[tensor_src], &textures.tensor);
+            draw(gl, p, &[small_src], &textures.tensor);
 
             // 3. Orientation and anisotropy.
             let p = &program.tfm;
@@ -296,16 +307,25 @@ impl Oil {
             gl.Uniform2f(p.uniform_texel, texel[0], texel[1]);
             draw(gl, p, &[&textures.tensor], &textures.tfm);
 
-            // 4. Kuwahara and brush texture, at full resolution.
+            // 4. Kuwahara.
             let p = &program.kuwahara;
             gl.UseProgram(p.program);
             gl.Uniform1i(p.uniform_tfm, 1);
-            gl.Uniform2f(p.uniform_texel, 1. / size.w as f32, 1. / size.h as f32);
+            gl.Uniform2f(p.uniform_texel, texel[0], texel[1]);
             gl.Uniform1f(p.uniform_radius, radius);
-            gl.Uniform1f(p.uniform_sample_step, sample_step);
             gl.Uniform1f(p.uniform_sharpness, sharpness);
+            draw(gl, p, &[small_src, &textures.tfm], &textures.filtered);
+
+            // 5. Upsample and brush texture, at full resolution.
+            let p = &program.brush;
+            gl.UseProgram(p.program);
+            gl.Uniform1i(p.uniform_filtered, 1);
+            gl.Uniform1i(p.uniform_tfm, 2);
+            gl.Uniform2f(p.uniform_texel, 1. / size.w as f32, 1. / size.h as f32);
+            gl.Uniform2f(p.uniform_small_texel, texel[0], texel[1]);
             gl.Uniform1f(p.uniform_brush, brush);
-            draw(gl, p, &[source, &textures.tfm], &textures.output);
+            let srcs = [source, &textures.filtered, &textures.tfm];
+            draw(gl, p, &srcs, &textures.output);
 
             gl.ActiveTexture(ffi::TEXTURE0);
             gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, 0);

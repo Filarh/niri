@@ -455,10 +455,11 @@ oil {
 `radius` is the radius of the filter kernel in pixels, which sets the size of the paint patches.
 
 `downsample` trades detail for speed, from `1` to `4`.
-The local stroke direction is computed on the background downsampled by this factor, and the filter kernel samples only every `downsample`-th pixel.
-The filter itself still runs at full resolution, so the edges between paint patches stay crisp.
+The filter runs on the background downsampled by this factor.
+The result is then upscaled with an edge-preserving step that keeps the edges between paint patches crisp, and the brush texture is added at full resolution.
+Downsampling by `2` makes the filter about four times cheaper.
 
-The GPU cost grows with the square of `radius / downsample`, which is capped at `8`.
+The GPU cost of the filter grows with the square of `radius / downsample`, which is capped at `8`.
 
 ```kdl
 oil {

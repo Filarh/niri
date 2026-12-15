@@ -1,6 +1,6 @@
 #version 100
 
-// Anisotropic Kuwahara filter with polynomial sector weights, followed by brush stroke texture.
+// Anisotropic Kuwahara filter with polynomial sector weights.
 //
 // Kyprianidis, Kang, Döllner: "Image and Video Abstraction by Anisotropic Kuwahara Filtering"
 // (Pacific Graphics 2009); Kyprianidis, Semmo, Kang, Döllner: "Anisotropic Kuwahara Filtering
@@ -11,33 +11,22 @@
 // whose weights are polynomials that approximate the sector shapes. The output is the weighted
 // average of the sector means, where sectors with a low variance get a much higher weight. This
 // turns regions into flat, elongated patches with crisp edges.
-//
-// The pass runs at full resolution so that the patch edges stay sharp; to keep it cheap, the
-// kernel samples the source every `sample_step` pixels.
-//
-// On top of that, a brush texture is added: value noise integrated along the local stroke
-// direction (a short line integral convolution) gives bristle streaks, and its derivative along
-// a fixed light direction gives a slight impasto relief.
 
 precision highp float;
 
-// Upper bound for the half-extent of the kernel ellipse in samples: twice the maximum radius.
+// Upper bound for the half-extent of the kernel ellipse in texels: twice the maximum radius.
 #define MAX_EXTENT 16
 
 varying vec2 v_coords;
 
 uniform sampler2D tex;
 uniform sampler2D tfm;
-// Size of one source pixel in texture coordinates.
+// Size of one texel in texture coordinates.
 uniform vec2 texel;
-// Kernel radius in samples, at most MAX_EXTENT / 2.
+// Kernel radius in texels, at most MAX_EXTENT / 2.
 uniform float radius;
-// Distance between kernel samples in source pixels.
-uniform float sample_step;
 // Exponent controlling how strongly the low-variance sectors win.
 uniform float sharpness;
-// Strength of the brush stroke texture.
-uniform float brush;
 
 // Tuning parameter for the eccentricity of the ellipse.
 const float ALPHA = 1.0;
@@ -45,32 +34,6 @@ const float ALPHA = 1.0;
 const float COS_PI_8 = 0.9238795;
 const float SIN2_PI_8 = 0.1464466;
 const float SQRT_HALF = 0.7071068;
-
-float hash(vec2 p) {
-    p = fract(p * vec2(0.1031, 0.1030));
-    p += dot(p, p.yx + 33.33);
-    return fract((p.x + p.y) * p.x);
-}
-
-float value_noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash(i);
-    float b = hash(i + vec2(1.0, 0.0));
-    float c = hash(i + vec2(0.0, 1.0));
-    float d = hash(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-// Bristle height: noise averaged along the stroke direction t, in [0, 1].
-float bristles(vec2 p, vec2 t) {
-    float sum = 0.0;
-    for (int k = -4; k <= 4; k++)
-        sum += value_noise(p + t * float(k) * 1.5);
-    // Averaging reduces the contrast, bring it back up.
-    return clamp((sum / 9.0 - 0.5) * 3.0 + 0.5, 0.0, 1.0);
-}
 
 void main() {
     vec4 tf = texture2D(tfm, v_coords);
@@ -98,8 +61,6 @@ void main() {
         s[k] = vec3(0.0);
     }
 
-    vec2 step_uv = texel * sample_step;
-
     for (int jj = 0; jj <= 2 * MAX_EXTENT; jj++) {
         if (jj > 2 * max_y)
             break;
@@ -117,7 +78,7 @@ void main() {
             if (r2 > 1.0)
                 continue;
 
-            vec3 c = texture2D(tex, v_coords + d * step_uv).rgb;
+            vec3 c = texture2D(tex, v_coords + d * texel).rgb;
 
             float w[8];
             float z;
@@ -179,21 +140,6 @@ void main() {
 
     // The textures are premultiplied; keep the source alpha.
     float alpha = texture2D(tex, v_coords).a;
-
-    if (brush > 0.0) {
-        // Pixel position, scaled so that bristles are about 1.5 pixels wide.
-        vec2 p = v_coords / texel / 1.5;
-        vec2 light = vec2(-SQRT_HALF, -SQRT_HALF);
-
-        float h = bristles(p, t);
-        float h_lit = bristles(p + light, t);
-        float h_shadow = bristles(p - light, t);
-
-        // Bristle streaks modulate the paint thickness, the relief catches the light.
-        float streak = (h - 0.5) * 0.16;
-        float relief = (h_lit - h_shadow) * 0.12;
-        color = color * (1.0 + brush * streak) + brush * relief * alpha;
-    }
 
     gl_FragColor = vec4(clamp(color, vec3(0.0), vec3(alpha)), alpha);
 }
