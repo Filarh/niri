@@ -123,8 +123,8 @@ impl ClosingSurface {
         // Keep frames coming until done.
         oil::request_catch_up(Instant::now() + Duration::from_millis(16));
 
-        // Ease out the reveal so that the strokes wash out quickly at first.
-        let reveal = (1. - t).powi(2);
+        // Dissolve the oil along brush strokes on the same progress as the snapshot fades.
+        let reveal = 1. - t;
 
         let elem = TextureRenderElement::from_texture_buffer(
             self.buffer.clone(),

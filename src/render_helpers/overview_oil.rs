@@ -32,8 +32,8 @@ struct Inner {
     opened_at: Option<Instant>,
     /// Overview progress in the last rendered frame.
     last_progress: f32,
-    /// Frame sequence number of the last rendered frame.
-    last_frame: u64,
+    /// The last rendered frame.
+    last_frame: oil::FrameId,
 }
 
 #[derive(Debug)]
@@ -143,7 +143,7 @@ impl OverviewOil {
         // The overview zoom can be faster than the paint-in should be, so when opening, paint in
         // over at least `reveal-ms`. When closing, follow the progress.
         let frame = oil::current_frame();
-        let reopened = frame.wrapping_sub(inner.last_frame) > 4;
+        let reopened = !frame.follows(inner.last_frame);
         inner.last_frame = frame;
         if reopened || inner.opened_at.is_none() {
             inner.opened_at = Some(Instant::now());
