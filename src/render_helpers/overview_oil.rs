@@ -59,6 +59,7 @@ impl Effect {
         stroke: f64,
         appearance: EffectAppearance,
         animating: bool,
+        is_backdrop: bool,
     ) -> FramebufferEffectElement {
         // Repaint when the appearance changes, e.g. as the overview opens.
         if self.last_appearance != Some(appearance) {
@@ -74,6 +75,9 @@ impl Effect {
                 throttle: self.throttle.clone(),
                 next_recompute: Some(Instant::now() + Duration::from_millis(100)),
                 reuse_any_size: true,
+                // The backdrop behind the workspaces doesn't change while zooming, and keeps its
+                // size, so it doesn't need a recompute once the animation settles.
+                catch_up: !is_backdrop,
             }
         } else {
             // Rate-limit the recompute, same as for surfaces.
@@ -88,11 +92,16 @@ impl Effect {
                 throttle: self.throttle.clone(),
                 next_recompute,
                 reuse_any_size: false,
+                catch_up: true,
             }
         };
 
         let mut options = OilOptions::from(*config);
         options.stroke = stroke;
+        if is_backdrop {
+            // The backdrop is a background covering the whole output, filter it coarser.
+            options.downsample = options.downsample.max(3);
+        }
 
         self.effect.render(
             None,
@@ -174,7 +183,14 @@ impl OverviewOil {
                     scale,
                 };
                 let appearance = EffectAppearance { reveal, alpha: 1. };
-                push(effect.render(config, params, workspaces_strength, appearance, animating));
+                push(effect.render(
+                    config,
+                    params,
+                    workspaces_strength,
+                    appearance,
+                    animating,
+                    false,
+                ));
             }
         } else {
             inner.workspaces.clear();
@@ -212,7 +228,7 @@ impl OverviewOil {
             } else {
                 backdrop_strength
             };
-            push(effect.render(config, params, stroke, appearance, animating));
+            push(effect.render(config, params, stroke, appearance, animating, true));
         } else {
             inner.backdrop = None;
         }

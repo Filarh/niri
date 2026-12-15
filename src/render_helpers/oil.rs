@@ -114,6 +114,9 @@ pub struct OilThrottleFrame {
     /// Whether the previous result may be reused even if the effect changed size, scaled to the
     /// new size. Useful during animations where the contents behind barely change.
     pub reuse_any_size: bool,
+    /// Whether a skipped recompute should catch up later. Not needed when the contents behind
+    /// are known not to change.
+    pub catch_up: bool,
 }
 
 #[derive(Debug)]

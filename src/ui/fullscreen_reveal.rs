@@ -304,6 +304,7 @@ impl FullscreenReveal {
                     throttle: self.oil_throttle.clone(),
                     next_recompute: Some(Instant::now() + Duration::from_millis(100)),
                     reuse_any_size: true,
+                    catch_up: true,
                 }
             } else {
                 let next_recompute = self.oil_throttle.next_recompute(oil_config.max_fps);
@@ -317,6 +318,7 @@ impl FullscreenReveal {
                     throttle: self.oil_throttle.clone(),
                     next_recompute,
                     reuse_any_size: false,
+                    catch_up: true,
                 }
             };
 

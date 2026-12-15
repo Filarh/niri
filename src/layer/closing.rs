@@ -158,6 +158,7 @@ impl ClosingSurface {
             throttle: self.throttle.clone(),
             next_recompute: Some(Instant::now() + Duration::from_secs(1)),
             reuse_any_size: true,
+            catch_up: true,
         };
 
         let radius = self
