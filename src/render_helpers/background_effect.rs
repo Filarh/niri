@@ -374,7 +374,11 @@ impl BackgroundEffect {
         let blur = self.options.blur && !self.blur_config.off && !oil;
         let oil_options = oil.then(|| {
             let mut options = OilOptions::from(self.oil_config);
-            options.stroke = self.options.oil_strength.unwrap_or(1.);
+            // Ramp the stroke length with the paint-in, so that a stronger surface (e.g. a side
+            // panel) doesn't switch strength abruptly as it appears or disappears.
+            let strength = self.options.oil_strength.unwrap_or(1.);
+            let reveal = f64::from(appearance.map_or(1., |a| a.reveal));
+            options.stroke = 1. + (strength - 1.) * reveal;
             options
         });
         let blur_options = blur.then_some(BlurOptions::from(self.blur_config));

@@ -204,7 +204,15 @@ impl OverviewOil {
                 scale,
             };
             let appearance = EffectAppearance { reveal, alpha: 1. };
-            push(effect.render(config, params, backdrop_strength, appearance, animating));
+            // Crossfade the backdrop stroke length from the in-workspace one with the progress,
+            // so that the backdrop and the workspaces meet without a seam while zooming.
+            let stroke = if workspaces_strength > 0. {
+                let reveal = f64::from(reveal);
+                workspaces_strength + (backdrop_strength - workspaces_strength) * reveal
+            } else {
+                backdrop_strength
+            };
+            push(effect.render(config, params, stroke, appearance, animating));
         } else {
             inner.backdrop = None;
         }
