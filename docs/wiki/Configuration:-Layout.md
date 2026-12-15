@@ -92,6 +92,15 @@ layout {
         // gradient from="#ffbb6680" to="#ffc88080" angle=45 relative-to="workspace-view"
     }
 
+    level-meter {
+        // off
+        on
+        width 4
+        low-color "#ffb3b4"
+        high-color "#f2c14e"
+        peak-color "#e0304a"
+    }
+
     struts {
         // left 64
         // right 64
@@ -388,15 +397,17 @@ layout {
 <sup>Since: next release</sup>
 
 Every window has a *border level* between 0 and 1, which can be set through IPC with the `SetWindowBorderLevel` action (`niri msg action set-window-border-level`).
-The focus ring and border of a window blend from their regular color towards `level-color` (or `level-gradient`, which takes precedence) proportionally to its level.
+By default, the level shows on the [level meter](#level-meter).
+When the level meter is `off`, the focus ring and border of a window instead blend from their regular color towards `level-color` (or `level-gradient`, which takes precedence) proportionally to its level.
 At level 0 (the default) they look as usual, and at level 1 they show the level color entirely.
 The blending applies on top of the active, inactive and urgent colors.
 
-This lets external tools visualize a changing per-window value, such as the window's audio level.
-The level is not saved anywhere: it starts at 0 for new windows and goes away when the window closes.
-
 ```kdl
 layout {
+    level-meter {
+        off
+    }
+
     focus-ring {
         level-color "#ffffff"
     }
@@ -406,17 +417,6 @@ layout {
     }
 }
 ```
-
-```sh
-# Set the border level of the window with id 12.
-niri msg action set-window-border-level --id 12 0.75
-
-# Remove it.
-niri msg action set-window-border-level --id 12 0
-```
-
-The level only changes the colors and does nothing if the focus ring and border are both off.
-To make it visible on windows other than the focused one, enable the border.
 
 ### `shadow`
 
@@ -540,6 +540,49 @@ layout {
     }
 }
 ```
+
+### `level-meter`
+
+<sup>Since: next release</sup>
+
+Every window has a *border level* between 0 and 1, which external tools can set through IPC to visualize a changing per-window value, such as the window's audio level.
+For example, [niri-vu](https://github.com/Filarh/niri-vu) sets it to the audio level of every window that plays sound.
+
+While a window's level is above 0, the level meter lights up around it, like a VU meter wrapped around the window.
+The lit part starts at the bottom center of the window and grows along both sides in proportion to the level, reaching the top center at level 1.
+It gets slightly thicker and glows more as the level rises.
+An optional peak level shows as a small peak-hold mark ahead of the lit part.
+
+The meter is drawn outside the window like the focus ring, and on top of the focus ring.
+It takes no space in the layout, shows on every window with a level, focused or not, and doesn't need the focus ring or the border to be on.
+At level 0 (the default) nothing is drawn, so windows look exactly as usual.
+It is hidden on maximized and fullscreen windows.
+
+`width` sets how far in logical pixels the meter extends out from the window.
+The colors go along the scale: `low-color` at the bottom, blending into `high-color` in the upper middle, and into `peak-color` near the top, which also colors the peak-hold mark.
+
+```kdl
+layout {
+    level-meter {
+        width 4
+        low-color "#ffb3b4"
+        high-color "#f2c14e"
+        peak-color "#e0304a"
+    }
+}
+```
+
+The level is not saved anywhere: it starts at 0 for new windows and goes away when the window closes.
+
+```sh
+# Set the level of the window with id 12, with a peak-hold mark at 0.9.
+niri msg action set-window-border-level --id 12 0.75 --peak 0.9
+
+# Remove it.
+niri msg action set-window-border-level --id 12 0
+```
+
+Set `off` to disable the meter; the focus ring and border then show the level with their [level color](#level-color) instead.
 
 ### `struts`
 

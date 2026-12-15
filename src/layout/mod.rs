@@ -79,6 +79,7 @@ pub mod closing_window;
 pub mod floating;
 pub mod focus_ring;
 pub mod insert_hint_element;
+pub mod level_meter;
 pub mod monitor;
 pub mod opening_window;
 pub mod scrolling;
@@ -246,8 +247,14 @@ pub trait LayoutElement {
 
     fn is_urgent(&self) -> bool;
 
-    /// Level in [0, 1] by which the border and focus ring blend towards their level color.
+    /// Level in [0, 1] shown by the level meter (or, with the level meter off, by which the
+    /// border and focus ring blend towards their level color).
     fn border_level(&self) -> f32;
+
+    /// Peak-hold level in [0, 1] shown by the level meter.
+    fn border_level_peak(&self) -> f32 {
+        0.
+    }
 
     fn configure_intent(&self) -> ConfigureIntent;
     fn send_pending_configure(&mut self);

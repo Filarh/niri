@@ -91,6 +91,9 @@ pub struct Mapped {
     /// Level in [0, 1] set through IPC, shown on the border and focus ring.
     border_level: f32,
 
+    /// Peak-hold level in [0, 1] set through IPC, shown by the level meter.
+    border_level_peak: f32,
+
     /// Whether this window has the keyboard focus.
     is_focused: bool,
 
@@ -293,6 +296,7 @@ impl Mapped {
             offscreen_data: RefCell::new(None),
             is_urgent: false,
             border_level: 0.,
+            border_level_peak: 0.,
             is_focused: false,
             is_active_in_column: true,
             is_floating: false,
@@ -620,11 +624,13 @@ impl Mapped {
         self.is_urgent
     }
 
-    /// Sets the border level, returns whether it changed.
-    pub fn set_border_level(&mut self, level: f32) -> bool {
+    /// Sets the border level and its peak-hold level, returns whether they changed.
+    pub fn set_border_level(&mut self, level: f32, peak: f32) -> bool {
         let level = level.clamp(0., 1.);
-        let changed = self.border_level != level;
+        let peak = peak.clamp(0., 1.);
+        let changed = self.border_level != level || self.border_level_peak != peak;
         self.border_level = level;
+        self.border_level_peak = peak;
         changed
     }
 }
@@ -999,6 +1005,10 @@ impl LayoutElement for Mapped {
 
     fn border_level(&self) -> f32 {
         self.border_level
+    }
+
+    fn border_level_peak(&self) -> f32 {
+        self.border_level_peak
     }
 
     fn set_activated(&mut self, active: bool) {
