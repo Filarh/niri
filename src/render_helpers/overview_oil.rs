@@ -4,9 +4,14 @@
 //! effect at `overview-backdrop` strength, and the backdrop visible through the cards (where no
 //! windows cover it) at `overview-workspaces` strength. Both paint in along brush strokes with the
 //! overview progress, and nothing is rendered while the overview is closed.
+//!
+//! Both effects only see the backdrop (the background layer surfaces placed within it and the
+//! backdrop color), which doesn't move as the overview zooms. So each one is computed once over
+//! the whole output and shown through a subregion (around or inside the cards), and the result
+//! stays geometrically matched at every zoom level. It's kept while the overview is closed and
+//! recomputed only when the backdrop or the settings change.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,9 +20,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use crate::layout::workspace::WorkspaceId;
 use crate::render_helpers::background_effect::{EffectAppearance, RenderParams};
-use crate::render_helpers::framebuffer_effect::{
-    FramebufferEffect, FramebufferEffectElement, CROSSFADE,
-};
+use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
 use crate::render_helpers::oil::{self, OilOptions, OilThrottle, OilThrottleFrame};
 use crate::utils::region::TransformedRegion;
 
@@ -29,7 +32,7 @@ pub struct OverviewOil {
 #[derive(Debug, Default)]
 struct Inner {
     backdrop: Option<Effect>,
-    workspaces: HashMap<WorkspaceId, Effect>,
+    cards: Option<Effect>,
     /// When the overview started opening, for painting in over `reveal-ms`.
     opened_at: Option<Instant>,
     /// Overview progress in the last rendered frame.
@@ -43,17 +46,17 @@ struct Effect {
     effect: FramebufferEffect,
     throttle: Rc<OilThrottle>,
     last_appearance: Option<EffectAppearance>,
-    /// When the overview stopped animating, to keep repainting while the result crossfades.
-    settled_at: Option<Instant>,
+    /// Identifies the backdrop contents and settings of the current result.
+    key: Option<(u64, OilOptions)>,
 }
 
 impl Effect {
     fn new() -> Self {
         Self {
-            effect: FramebufferEffect::new(),
+            effect: FramebufferEffect::new_persistent(),
             throttle: Rc::new(OilThrottle::default()),
             last_appearance: None,
-            settled_at: None,
+            key: None,
         }
     }
 
@@ -61,10 +64,9 @@ impl Effect {
         &mut self,
         config: &niri_config::Oil,
         params: RenderParams,
-        stroke: f64,
+        options: OilOptions,
         appearance: EffectAppearance,
-        animating: bool,
-        is_backdrop: bool,
+        backdrop_key: u64,
     ) -> FramebufferEffectElement {
         // Repaint when the appearance changes, e.g. as the overview opens.
         if self.last_appearance != Some(appearance) {
@@ -72,53 +74,19 @@ impl Effect {
             self.effect.damage();
         }
 
-        // While the overview animates, the backdrop behind the cards doesn't change, so keep
-        // the last result (scaled to the current size) instead of recomputing every frame. Once
-        // the overview settles, the skipped recompute catches up at full quality.
-        // After the animation, the scaled result gets recomputed and crossfades into the fresh
-        // one; keep repainting until that's done.
-        if animating {
-            self.settled_at = None;
-        } else {
-            let settled_at = *self.settled_at.get_or_insert_with(Instant::now);
-            if settled_at.elapsed() < CROSSFADE * 2 {
-                self.effect.damage();
-                oil::request_catch_up(Instant::now() + Duration::from_millis(16));
-            }
+        // Recompute only when the backdrop or the settings change; otherwise keep the result.
+        let key = Some((backdrop_key, options));
+        let changed = self.key != key;
+        if changed {
+            self.key = key;
+            self.effect.damage();
         }
-
-        let throttle = if animating {
-            OilThrottleFrame {
-                throttle: self.throttle.clone(),
-                next_recompute: Some(Instant::now() + Duration::from_millis(100)),
-                reuse_any_size: true,
-                // The backdrop behind the workspaces doesn't change while zooming, and keeps its
-                // size, so it doesn't need a recompute once the animation settles.
-                catch_up: !is_backdrop,
-            }
-        } else {
-            // Rate-limit the recompute, same as for surfaces.
-            let next_recompute = self.throttle.next_recompute(config.max_fps);
-            if self.throttle.is_pending() {
-                match next_recompute {
-                    None => self.effect.damage(),
-                    Some(next) => oil::request_catch_up(next),
-                }
-            }
-            OilThrottleFrame {
-                throttle: self.throttle.clone(),
-                next_recompute,
-                reuse_any_size: false,
-                catch_up: true,
-            }
+        let throttle = OilThrottleFrame {
+            throttle: self.throttle.clone(),
+            next_recompute: (!changed).then(|| Instant::now() + Duration::from_secs(3600)),
+            reuse_any_size: false,
+            catch_up: false,
         };
-
-        let mut options = OilOptions::from(*config);
-        options.stroke = stroke;
-        if is_backdrop {
-            // The backdrop is a background covering the whole output, filter it coarser.
-            options.downsample = options.downsample.max(3);
-        }
 
         self.effect.render(
             None,
@@ -141,8 +109,10 @@ impl OverviewOil {
 
     /// Renders the effect for an output.
     ///
-    /// `cards` are the workspace card rectangles in output-local coordinates, and `progress` is
-    /// the overview open progress from 0 to 1.
+    /// `cards` are the workspace card rectangles in output-local coordinates, `progress` is the
+    /// overview open progress from 0 to 1, and `backdrop_key` changes whenever the backdrop
+    /// contents change.
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &self,
         config: &niri_config::Oil,
@@ -150,6 +120,7 @@ impl OverviewOil {
         scale: f64,
         cards: &[(WorkspaceId, Rectangle<f64, Logical>)],
         progress: f64,
+        backdrop_key: u64,
         push: &mut dyn FnMut(FramebufferEffectElement),
     ) {
         let mut inner = self.inner.borrow_mut();
@@ -177,55 +148,32 @@ impl OverviewOil {
                 oil::request_catch_up(Instant::now() + Duration::from_millis(16));
             }
         }
-        let animating = reveal < 1.;
         if config.off || progress <= 0. {
             return;
         }
+        let appearance = EffectAppearance { reveal, alpha: 1. };
 
-        // Strengths are stroke lengths relative to the global setting; 0 disables.
-        let backdrop_strength = config.overview_backdrop;
-        let workspaces_strength = config.overview_workspaces;
+        let output = Rectangle::from_size(output_size);
+        let output_i32 = output.to_i32_round::<i32>();
+        // Round the cards the same way for both effects so that they meet without a seam.
+        let card_rects: Vec<Rectangle<i32, Logical>> = cards
+            .iter()
+            .filter_map(|(_, card)| card.to_i32_round().intersection(output_i32))
+            .collect();
 
-        // Inside the cards.
-        if workspaces_strength > 0. {
-            inner
-                .workspaces
-                .retain(|id, _| cards.iter().any(|(card, _)| card == id));
-            for (id, card) in cards {
-                let effect = inner.workspaces.entry(*id).or_insert_with(Effect::new);
-                let params = RenderParams {
-                    geometry: *card,
-                    subregion: None,
-                    clip: None,
-                    scale,
-                };
-                let appearance = EffectAppearance { reveal, alpha: 1. };
-                push(effect.render(
-                    config,
-                    params,
-                    workspaces_strength,
-                    appearance,
-                    animating,
-                    false,
-                ));
+        let mut render = |effect: &mut Option<Effect>,
+                          strength: f64,
+                          rects: Vec<Rectangle<i32, Logical>>,
+                          push: &mut dyn FnMut(FramebufferEffectElement)| {
+            // Strengths are stroke lengths relative to the global setting; 0 disables.
+            if strength <= 0. {
+                *effect = None;
+                return;
             }
-        } else {
-            inner.workspaces.clear();
-        }
-
-        // Around the cards.
-        if backdrop_strength > 0. {
-            let output = Rectangle::from_size(output_size);
-            let output_i32 = output.to_i32_round::<i32>();
-            let rects = output_i32.subtract_rects(cards.iter().map(|(_, card)| {
-                // Round inwards so that no gap between the backdrop and a card stays unpainted.
-                card.to_i32_down::<i32>()
-            }));
             if rects.is_empty() {
                 return;
             }
-
-            let effect = inner.backdrop.get_or_insert_with(Effect::new);
+            let effect = effect.get_or_insert_with(Effect::new);
             let params = RenderParams {
                 geometry: output,
                 subregion: Some(TransformedRegion {
@@ -236,18 +184,26 @@ impl OverviewOil {
                 clip: None,
                 scale,
             };
-            let appearance = EffectAppearance { reveal, alpha: 1. };
-            // Crossfade the backdrop stroke length from the in-workspace one with the progress,
-            // so that the backdrop and the workspaces meet without a seam while zooming.
-            let stroke = if workspaces_strength > 0. {
-                let reveal = f64::from(reveal);
-                workspaces_strength + (backdrop_strength - workspaces_strength) * reveal
-            } else {
-                backdrop_strength
-            };
-            push(effect.render(config, params, stroke, appearance, animating, true));
-        } else {
-            inner.backdrop = None;
-        }
+            let mut options = OilOptions::from(*config);
+            options.stroke = strength;
+            push(effect.render(config, params, options, appearance, backdrop_key));
+        };
+
+        // Inside the cards.
+        render(
+            &mut inner.cards,
+            config.overview_workspaces,
+            card_rects.clone(),
+            push,
+        );
+
+        // Around the cards.
+        let backdrop_rects = output_i32.subtract_rects(card_rects);
+        render(
+            &mut inner.backdrop,
+            config.overview_backdrop,
+            backdrop_rects,
+            push,
+        );
     }
 }

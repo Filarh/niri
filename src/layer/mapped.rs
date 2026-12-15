@@ -35,6 +35,9 @@ pub struct MappedLayer {
     /// would otherwise turn into ghostly glyphs.
     min_oil_strength: std::cell::Cell<Option<f64>>,
 
+    /// Number of commits, to tell when the contents changed.
+    commits: u64,
+
     /// Whether to recompute layer rules on the next commit.
     ///
     /// Set in the pre-commit hook when the layer changes; consumed in the commit handler.
@@ -91,6 +94,7 @@ impl MappedLayer {
             pre_commit_hook,
             rules,
             min_oil_strength: std::cell::Cell::new(None),
+            commits: 0,
             recompute_rules_on_commit: false,
             block_out_buffer: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
             view_size,
@@ -147,6 +151,16 @@ impl MappedLayer {
     /// Sets the minimum oil strength for when the surface is revealed over a fullscreen window.
     pub fn set_min_oil_strength(&self, min: Option<f64>) {
         self.min_oil_strength.set(min);
+    }
+
+    /// Notes a commit of the surface.
+    pub fn on_commit(&mut self) {
+        self.commits = self.commits.wrapping_add(1);
+    }
+
+    /// Number of commits so far, to tell when the contents changed.
+    pub fn commits(&self) -> u64 {
+        self.commits
     }
 
     pub fn rules(&self) -> &ResolvedLayerRules {
