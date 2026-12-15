@@ -84,8 +84,8 @@ vec3 linear_to_srgb(vec3 color) {
 
 // Color of the scale at t in [0, 1]: low, rising to high, turning to peak near the top.
 vec4 scale_color(float t) {
-    float to_high = smoothstep(0.0, 0.6, t);
-    float to_peak = smoothstep(0.6, 0.95, t);
+    float to_high = smoothstep(0.0, 0.5, t);
+    float to_peak = smoothstep(0.55, 0.95, t);
     vec3 rgb = mix(srgb_to_linear(color_low.rgb), srgb_to_linear(color_high.rgb), to_high);
     rgb = mix(rgb, srgb_to_linear(color_peak.rgb), to_peak);
     float a = mix(mix(color_low.a, color_high.a, to_high), color_peak.a, to_peak);
@@ -95,7 +95,7 @@ vec4 scale_color(float t) {
 // Coverage across the meter: a solid core hugging the window, thicker at higher levels, with a
 // soft glow outside it that fades out at the full width.
 float profile(float d, float lvl) {
-    float core = width * mix(0.45, 0.8, lvl);
+    float core = width * mix(0.6, 0.9, lvl);
     float core_alpha = clamp((core - d) * niri_scale + 0.5, 0.0, 1.0);
 
     float g = clamp((d - core) / max(width - core, 1.0 / niri_scale), 0.0, 1.0);
