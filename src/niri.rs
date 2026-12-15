@@ -2190,20 +2190,50 @@ impl State {
     /// Starts the closing animation of a layer-shell surface with the oil paint effect, or of a
     /// pop-up of one, keeping a snapshot of its last frame while its oil dissolves.
     pub fn start_layer_close_animation(&mut self, surface: &WlSurface) {
+        // Find the layer surface, either the surface itself or the root of its pop-up.
+        match self.niri.popups.find_popup(surface) {
+            Some(popup) => {
+                let Ok(root) = find_popup_root_surface(&popup) else {
+                    return;
+                };
+                let Some((_, offset)) = PopupManager::popups_for_surface(&root)
+                    .find(|(p, _)| p.wl_surface() == surface)
+                else {
+                    return;
+                };
+                let geo_loc = popup.geometry().loc;
+                self.start_closing_snapshot(surface, &root, Some((offset, geo_loc)));
+            }
+            None => self.start_closing_snapshot(surface, surface, None),
+        }
+    }
+
+    /// Like [`Self::start_layer_close_animation()`] for a destroyed pop-up, which isn't tracked
+    /// anymore, with its position given explicitly.
+    ///
+    /// `offset` is where the pop-up's geometry is relative to `parent`, and `geo_loc` is the
+    /// pop-up's geometry location in its own surface.
+    pub fn start_layer_popup_close_animation(
+        &mut self,
+        surface: &WlSurface,
+        parent: &WlSurface,
+        offset: Point<i32, Logical>,
+        geo_loc: Point<i32, Logical>,
+    ) {
+        self.start_closing_snapshot(surface, parent, Some((offset, geo_loc)));
+    }
+
+    fn start_closing_snapshot(
+        &mut self,
+        surface: &WlSurface,
+        root: &WlSurface,
+        popup: Option<(Point<i32, Logical>, Point<i32, Logical>)>,
+    ) {
         let config = self.niri.config.borrow().oil;
         if config.off || config.reveal_ms == 0 {
             return;
         }
-
-        // Find the layer surface, either the surface itself or the root of its pop-up.
-        let popup = self.niri.popups.find_popup(surface);
-        let root = match &popup {
-            Some(popup) => match find_popup_root_surface(popup) {
-                Ok(root) => root,
-                Err(_) => return,
-            },
-            None => surface.clone(),
-        };
+        let root = root.clone();
 
         let mut found = None;
         for output in self.niri.layout.outputs() {
@@ -2224,14 +2254,8 @@ impl State {
         };
 
         let rules = mapped.rules();
-        let (effect, radius, location) = if let Some(popup) = &popup {
-            let Some((_, offset)) =
-                PopupManager::popups_for_surface(&root).find(|(p, _)| p.wl_surface() == surface)
-            else {
-                return;
-            };
-            let popup_geo = popup.geometry();
-            let location = layer_geo.loc.to_f64() + (offset - popup_geo.loc).to_f64();
+        let (effect, radius, location) = if let Some((offset, geo_loc)) = popup {
+            let location = layer_geo.loc.to_f64() + (offset - geo_loc).to_f64();
             (
                 rules.popups.background_effect,
                 rules.popups.geometry_corner_radius.unwrap_or_default(),

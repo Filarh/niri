@@ -241,7 +241,9 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                     .as_ref()
                     .is_some_and(|t| throttle.reuse_any_size || t.size() == size);
                 if let (Some(next), true) = (throttle.next_recompute, previous_fits) {
-                    throttle.throttle.skipped(next);
+                    if throttle.catch_up {
+                        throttle.throttle.skipped(next);
+                    }
                     return Ok(());
                 }
             }

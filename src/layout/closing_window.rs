@@ -262,6 +262,7 @@ impl ClosingWindow {
                 throttle: oil.throttle.clone(),
                 next_recompute,
                 reuse_any_size: false,
+                catch_up: true,
             }),
             Some(EffectAppearance { reveal, alpha: 1. }),
         ))

@@ -445,6 +445,7 @@ impl BackgroundEffect {
                     throttle: self.oil_throttle.clone(),
                     next_recompute,
                     reuse_any_size: false,
+                    catch_up: true,
                 }
             });
 
