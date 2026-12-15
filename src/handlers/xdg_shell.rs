@@ -62,6 +62,18 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+        // If this pop-up of a layer-shell surface unmaps, keep its last frame to dissolve its oil
+        // paint effect (only taken for pop-ups that have the effect).
+        add_pre_commit_hook::<State, _>(surface.wl_surface(), |state, _dh, surface| {
+            let got_unmapped = with_states(surface, |states| {
+                let mut guard = states.cached_state.get::<SurfaceAttributes>();
+                matches!(guard.pending().buffer, Some(BufferAssignment::Removed))
+            });
+            if got_unmapped {
+                state.start_layer_close_animation(surface);
+            }
+        });
+
         let popup = PopupKind::Xdg(surface);
         self.unconstrain_popup(&popup);
 
@@ -888,6 +900,8 @@ impl XdgShellHandler for State {
     }
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {
+        self.start_layer_close_animation(surface.wl_surface());
+
         if let Some(output) = self.output_for_popup(&PopupKind::Xdg(surface)) {
             self.niri.queue_redraw(&output.clone());
         }

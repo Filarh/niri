@@ -2649,6 +2649,12 @@ impl State {
             }
         }
 
+        // Reveal the fullscreen controls when resting at the top edge.
+        if let Some((output, pos)) = self.niri.output_under(pointer.current_location()) {
+            let output = output.clone();
+            self.update_fullscreen_reveal(&output, pos);
+        }
+
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
         self.niri.queue_redraw_all();
@@ -2747,6 +2753,12 @@ impl State {
             }
         }
 
+        // Reveal the fullscreen controls when resting at the top edge.
+        if let Some((output, pos)) = self.niri.output_under(pointer.current_location()) {
+            let output = output.clone();
+            self.update_fullscreen_reveal(&output, pos);
+        }
+
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
         self.niri.queue_redraw_all();
@@ -2767,6 +2779,12 @@ impl State {
 
         // Ignore release events for mouse clicks that triggered a bind.
         if self.niri.suppressed_buttons.remove(&button_code) {
+            return;
+        }
+
+        // Clicks on the fullscreen controls.
+        if ButtonState::Pressed == button_state && self.fullscreen_reveal_click() {
+            self.niri.suppressed_buttons.insert(button_code);
             return;
         }
 

@@ -2,7 +2,9 @@ use smithay::delegate_layer_shell;
 use smithay::desktop::{layer_map_for_output, LayerSurface, PopupKind, WindowSurfaceType};
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::wayland::compositor::{add_pre_commit_hook, get_parent, with_states, HookId};
+use smithay::wayland::compositor::{
+    add_pre_commit_hook, get_parent, with_states, BufferAssignment, HookId, SurfaceAttributes,
+};
 use smithay::wayland::shell::wlr_layer::{
     self, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState, LayerSurfaceData,
     WlrLayerShellHandler, WlrLayerShellState,
@@ -47,6 +49,7 @@ impl WlrLayerShellHandler for State {
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
         let wl_surface = surface.wl_surface();
+        self.start_layer_close_animation(wl_surface);
         self.niri.unmapped_layer_surfaces.remove(wl_surface);
 
         let output = if let Some((output, mut map, layer)) =
@@ -223,6 +226,15 @@ impl State {
 
 fn add_mapped_layer_pre_commit_hook(layer: &LayerSurface) -> HookId {
     add_pre_commit_hook::<State, _>(layer.wl_surface(), move |state, _dh, surface| {
+        // About to unmap: keep the last frame to dissolve its oil paint effect.
+        let got_unmapped = with_states(surface, |states| {
+            let mut guard = states.cached_state.get::<SurfaceAttributes>();
+            matches!(guard.pending().buffer, Some(BufferAssignment::Removed))
+        });
+        if got_unmapped {
+            state.start_layer_close_animation(surface);
+        }
+
         let layer_changed = with_states(surface, |states| {
             let mut guard = states.cached_state.get::<LayerSurfaceCachedState>();
             let pending_layer = guard.pending().layer;

@@ -136,6 +136,7 @@ use crate::input::{
     mods_with_wheel_binds, TabletData,
 };
 use crate::ipc::server::IpcServer;
+use crate::layer::closing::{ClosingOil, ClosingSurface, ClosingSurfaceRenderElement};
 use crate::layer::mapped::LayerSurfaceRenderElement;
 use crate::layer::MappedLayer;
 use crate::layout::tile::TileRenderElement;
@@ -170,6 +171,7 @@ use crate::render_helpers::{
 use crate::screencasting::Screencasting;
 use crate::ui::config_error_notification::ConfigErrorNotification;
 use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
+use crate::ui::fullscreen_reveal::{self, FullscreenReveal, FullscreenRevealRenderElement};
 use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
 use crate::ui::screen_transition::{self, ScreenTransition};
@@ -246,6 +248,8 @@ pub struct Niri {
 
     /// Extra data for mapped layer surfaces.
     pub mapped_layer_surfaces: HashMap<LayerSurface, MappedLayer>,
+    /// Snapshots of closing layer-shell surfaces and pop-ups, dissolving their oil paint effect.
+    pub closing_surfaces: Vec<(Output, ClosingSurface)>,
 
     // Cached root surface for every surface, so that we can access it in destroyed() where the
     // normal get_parent() is cleared out.
@@ -393,6 +397,8 @@ pub struct Niri {
     pub config_error_notification: ConfigErrorNotification,
     pub hotkey_overlay: HotkeyOverlay,
     pub exit_confirm_dialog: ExitConfirmDialog,
+    /// Controls revealed over fullscreen windows from the top edge.
+    pub fullscreen_reveal: FullscreenReveal,
 
     pub window_mru_ui: WindowMruUi,
     pub pending_mru_commit: Option<PendingMruCommit>,
@@ -2048,6 +2054,225 @@ impl State {
         self.niri.queue_redraw_all();
     }
 
+    /// Updates the fullscreen controls for the pointer at `pos` (output-local) on `output`.
+    ///
+    /// Arms a timer when the pointer rests at the top edge over a fullscreen window, and a timer
+    /// to hide the controls once the pointer leaves them.
+    pub fn update_fullscreen_reveal(&mut self, output: &Output, pos: Point<f64, Logical>) {
+        let config = self.niri.config.borrow().fullscreen_reveal.clone();
+        let fullscreen = self
+            .niri
+            .layout
+            .monitor_for_output(output)
+            .is_some_and(|mon| mon.has_fullscreen_above_top_layer());
+
+        let shown_output = self.niri.fullscreen_reveal.shown_output().cloned();
+        if !config.on || !fullscreen || shown_output.as_ref().is_some_and(|o| o != output) {
+            self.cancel_fullscreen_reveal_timers();
+            if shown_output.is_some() {
+                self.hide_fullscreen_reveal();
+            }
+            return;
+        }
+
+        if shown_output.is_some() {
+            if pos.y <= self.niri.fullscreen_reveal.hover_zone_bottom() {
+                if let Some(token) = self.niri.fullscreen_reveal.hide_timer.take() {
+                    self.niri.event_loop.remove(token);
+                }
+            } else if self.niri.fullscreen_reveal.hide_timer.is_none() {
+                let delay = Duration::from_millis(u64::from(config.hide_delay_ms));
+                let token = self
+                    .niri
+                    .event_loop
+                    .insert_source(Timer::from_duration(delay), |_, _, state| {
+                        state.niri.fullscreen_reveal.hide_timer = None;
+                        state.hide_fullscreen_reveal();
+                        TimeoutAction::Drop
+                    })
+                    .unwrap();
+                self.niri.fullscreen_reveal.hide_timer = Some(token);
+            }
+            return;
+        }
+
+        // Not shown: arm when the pointer rests at the top edge.
+        if pos.y > 1. {
+            if let Some(token) = self.niri.fullscreen_reveal.arm_timer.take() {
+                self.niri.event_loop.remove(token);
+            }
+            return;
+        }
+        if self.niri.fullscreen_reveal.arm_timer.is_some() {
+            return;
+        }
+        let delay = Duration::from_millis(u64::from(config.delay_ms));
+        let token = self
+            .niri
+            .event_loop
+            .insert_source(Timer::from_duration(delay), |_, _, state| {
+                state.niri.fullscreen_reveal.arm_timer = None;
+                state.show_fullscreen_reveal_if_at_top();
+                TimeoutAction::Drop
+            })
+            .unwrap();
+        self.niri.fullscreen_reveal.arm_timer = Some(token);
+    }
+
+    fn cancel_fullscreen_reveal_timers(&mut self) {
+        if let Some(token) = self.niri.fullscreen_reveal.arm_timer.take() {
+            self.niri.event_loop.remove(token);
+        }
+        if let Some(token) = self.niri.fullscreen_reveal.hide_timer.take() {
+            self.niri.event_loop.remove(token);
+        }
+    }
+
+    fn show_fullscreen_reveal_if_at_top(&mut self) {
+        let pointer = self.niri.seat.get_pointer().unwrap();
+        let Some((output, pos)) = self.niri.output_under(pointer.current_location()) else {
+            return;
+        };
+        let output = output.clone();
+        if pos.y > 1. {
+            return;
+        }
+        let config = self.niri.config.borrow().fullscreen_reveal.clone();
+        let Some(mon) = self.niri.layout.monitor_for_output_mut(&output) else {
+            return;
+        };
+        if !config.on || !mon.has_fullscreen_above_top_layer() {
+            return;
+        }
+
+        let mut top_inset = 0.;
+        if config.reveal_top_layer {
+            mon.set_top_layer_revealed(true);
+            let map = layer_map_for_output(&output);
+            top_inset = f64::from(map.non_exclusive_zone().loc.y);
+        }
+        self.niri.fullscreen_reveal.show(output.clone(), top_inset);
+        self.niri.queue_redraw(&output);
+    }
+
+    pub fn hide_fullscreen_reveal(&mut self) {
+        self.cancel_fullscreen_reveal_timers();
+        let Some(output) = self.niri.fullscreen_reveal.shown_output().cloned() else {
+            return;
+        };
+        if let Some(mon) = self.niri.layout.monitor_for_output_mut(&output) {
+            mon.set_top_layer_revealed(false);
+        }
+        self.niri.fullscreen_reveal.hide();
+        self.niri.queue_redraw(&output);
+    }
+
+    /// Handles a click on the fullscreen controls; returns whether it was consumed.
+    pub fn fullscreen_reveal_click(&mut self) -> bool {
+        let pointer = self.niri.seat.get_pointer().unwrap();
+        let Some((output, pos)) = self.niri.output_under(pointer.current_location()) else {
+            return false;
+        };
+        let output = output.clone();
+        let Some(button) = self.niri.fullscreen_reveal.button_at(&output, pos) else {
+            return false;
+        };
+
+        self.hide_fullscreen_reveal();
+        let action = match button {
+            fullscreen_reveal::Button::ExitFullscreen => niri_config::Action::FullscreenWindow,
+            fullscreen_reveal::Button::Close => niri_config::Action::CloseWindow,
+        };
+        self.do_action(action, false);
+        true
+    }
+
+    /// Starts the closing animation of a layer-shell surface with the oil paint effect, or of a
+    /// pop-up of one, keeping a snapshot of its last frame while its oil dissolves.
+    pub fn start_layer_close_animation(&mut self, surface: &WlSurface) {
+        let config = self.niri.config.borrow().oil;
+        if config.off || config.reveal_ms == 0 {
+            return;
+        }
+
+        // Find the layer surface, either the surface itself or the root of its pop-up.
+        let popup = self.niri.popups.find_popup(surface);
+        let root = match &popup {
+            Some(popup) => match find_popup_root_surface(popup) {
+                Ok(root) => root,
+                Err(_) => return,
+            },
+            None => surface.clone(),
+        };
+
+        let mut found = None;
+        for output in self.niri.layout.outputs() {
+            let map = layer_map_for_output(output);
+            if let Some(layer) = map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL) {
+                let Some(geo) = map.layer_geometry(layer) else {
+                    return;
+                };
+                found = Some((output.clone(), layer.clone(), geo));
+                break;
+            }
+        }
+        let Some((output, layer, layer_geo)) = found else {
+            return;
+        };
+        let Some(mapped) = self.niri.mapped_layer_surfaces.get(&layer) else {
+            return;
+        };
+
+        let rules = mapped.rules();
+        let (effect, radius, location) = if let Some(popup) = &popup {
+            let Some((_, offset)) =
+                PopupManager::popups_for_surface(&root).find(|(p, _)| p.wl_surface() == surface)
+            else {
+                return;
+            };
+            let popup_geo = popup.geometry();
+            let location = layer_geo.loc.to_f64() + (offset - popup_geo.loc).to_f64();
+            (
+                rules.popups.background_effect,
+                rules.popups.geometry_corner_radius.unwrap_or_default(),
+                location,
+            )
+        } else {
+            (
+                rules.background_effect,
+                rules.geometry_corner_radius.unwrap_or_default(),
+                layer_geo.loc.to_f64(),
+            )
+        };
+        if effect.oil != Some(true) || effect.xray == Some(true) {
+            return;
+        }
+
+        let mut options = OilOptions::from(config);
+        options.stroke = effect.oil_strength.unwrap_or(1.);
+        let oil = ClosingOil {
+            options,
+            radius,
+            noise: effect.noise.unwrap_or(config.noise) as f32,
+            saturation: effect.saturation.unwrap_or(config.saturation) as f32,
+            mask_threshold: config.mask_threshold as f32,
+        };
+        let duration = Duration::from_millis(u64::from(config.reveal_ms));
+        let scale = output.current_scale().fractional_scale();
+
+        let res = self.backend.with_primary_renderer(|renderer| {
+            ClosingSurface::new(renderer, surface, location, scale, oil, duration)
+        });
+        match res {
+            Some(Ok(closing)) => {
+                self.niri.closing_surfaces.push((output.clone(), closing));
+                self.niri.queue_redraw(&output);
+            }
+            Some(Err(err)) => debug!("not animating closing layer surface: {err:?}"),
+            None => (),
+        }
+    }
+
     pub fn store_unmap_snapshot(&mut self, window: &Window, output: Option<&Output>) {
         // The unmapping tile may have an xray background, in which case we will render xray
         // elements, so they need to be updated.
@@ -2424,6 +2649,7 @@ impl Niri {
         }
 
         let exit_confirm_dialog = ExitConfirmDialog::new(animation_clock.clone(), config.clone());
+        let fullscreen_reveal = FullscreenReveal::new(animation_clock.clone(), config.clone());
 
         #[cfg(feature = "dbus")]
         let a11y = A11y::new(event_loop.clone());
@@ -2511,6 +2737,7 @@ impl Niri {
             unmapped_windows: HashMap::new(),
             unmapped_layer_surfaces: HashSet::new(),
             mapped_layer_surfaces: HashMap::new(),
+            closing_surfaces: Vec::new(),
             root_surface: HashMap::new(),
             dmabuf_pre_commit_hook: HashMap::new(),
             blocker_cleared_tx,
@@ -2607,6 +2834,7 @@ impl Niri {
             config_error_notification,
             hotkey_overlay,
             exit_confirm_dialog,
+            fullscreen_reveal,
 
             window_mru_ui,
             pending_mru_commit: None,
@@ -4087,6 +4315,7 @@ impl Niri {
         self.layout.advance_animations();
         self.config_error_notification.advance_animations();
         self.exit_confirm_dialog.advance_animations();
+        self.fullscreen_reveal.advance_animations();
         self.screenshot_ui.advance_animations();
         self.window_mru_ui.advance_animations();
 
@@ -4315,6 +4544,10 @@ impl Niri {
         self.window_mru_ui
             .render_output(self, output, ctx.r(), &mut |elem| push(elem.into()));
 
+        // Controls revealed over a fullscreen window.
+        self.fullscreen_reveal
+            .render(ctx.renderer, output, &mut |elem| push(elem.into()));
+
         // Don't draw the focus ring on the workspaces while interactively moving above those
         // workspaces, since the interactively-moved window already has a focus ring.
         let focus_ring = !self.layout.interactive_move_is_moving_above_output(output);
@@ -4384,6 +4617,13 @@ impl Niri {
         // The overlay layer elements go next.
         push_popups_from_layer!(Layer::Overlay);
         push_normal_from_layer!(Layer::Overlay);
+
+        // Closing layer-shell surfaces and pop-ups, dissolving their oil paint effect.
+        for (out, closing) in &self.closing_surfaces {
+            if out == output {
+                closing.render(output_scale.x, &mut |elem| push(elem.into()));
+            }
+        }
 
         // When rendering above the top layer, we put the regular monitor elements first.
         // Otherwise, we will render all layer-shell pop-ups and the top layer on top.
@@ -4647,6 +4887,7 @@ impl Niri {
             state.unfinished_animations_remain |=
                 self.config_error_notification.are_animations_ongoing();
             state.unfinished_animations_remain |= self.exit_confirm_dialog.are_animations_ongoing();
+            state.unfinished_animations_remain |= self.fullscreen_reveal.are_animations_ongoing();
             state.unfinished_animations_remain |= self.screenshot_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= self.window_mru_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= state.screen_transition.is_some();
@@ -4665,6 +4906,8 @@ impl Niri {
             }
 
             // Render.
+            self.closing_surfaces
+                .retain(|(_, closing)| !closing.is_done());
             crate::render_helpers::oil::next_frame();
             res = backend.render(self, output, target_presentation_time);
 
@@ -6581,5 +6824,7 @@ niri_render_elements! {
         // Used for the CPU-rendered panels.
         RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
         FramebufferEffect = FramebufferEffectElement,
+        ClosingSurface = ClosingSurfaceRenderElement,
+        FullscreenReveal = FullscreenRevealRenderElement,
     }
 }

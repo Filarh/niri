@@ -314,8 +314,8 @@ impl BackgroundEffect {
             if !duration.is_zero() {
                 let t = (now - since).as_secs_f32() / duration.as_secs_f32();
                 if t < 1. {
-                    // Ease out cubic.
-                    reveal = 1. - (1. - t).powi(3);
+                    // Smoothstep, so that the strokes spread over the whole duration.
+                    reveal = t * t * (3. - 2. * t);
                     // Keep frames coming until fully painted in.
                     oil::request_catch_up(now + Duration::from_millis(16));
                 }
@@ -440,6 +440,7 @@ impl BackgroundEffect {
                 OilThrottleFrame {
                     throttle: self.oil_throttle.clone(),
                     next_recompute,
+                    reuse_any_size: false,
                 }
             });
 

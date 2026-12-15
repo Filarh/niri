@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
@@ -27,6 +28,12 @@ pub struct OverviewOil {
 struct Inner {
     backdrop: Option<Effect>,
     workspaces: HashMap<WorkspaceId, Effect>,
+    /// When the overview started opening, for painting in over `reveal-ms`.
+    opened_at: Option<Instant>,
+    /// Overview progress in the last rendered frame.
+    last_progress: f32,
+    /// Frame sequence number of the last rendered frame.
+    last_frame: u64,
 }
 
 #[derive(Debug)]
@@ -51,6 +58,7 @@ impl Effect {
         params: RenderParams,
         stroke: f64,
         appearance: EffectAppearance,
+        animating: bool,
     ) -> FramebufferEffectElement {
         // Repaint when the appearance changes, e.g. as the overview opens.
         if self.last_appearance != Some(appearance) {
@@ -58,17 +66,29 @@ impl Effect {
             self.effect.damage();
         }
 
-        // Rate-limit the recompute, same as for surfaces.
-        let next_recompute = self.throttle.next_recompute(config.max_fps);
-        if self.throttle.is_pending() {
-            match next_recompute {
-                None => self.effect.damage(),
-                Some(next) => oil::request_catch_up(next),
+        // While the overview animates, the backdrop behind the cards doesn't change, so keep
+        // the last result (scaled to the current size) instead of recomputing every frame. Once
+        // the overview settles, the skipped recompute catches up at full quality.
+        let throttle = if animating {
+            OilThrottleFrame {
+                throttle: self.throttle.clone(),
+                next_recompute: Some(Instant::now() + Duration::from_millis(100)),
+                reuse_any_size: true,
             }
-        }
-        let throttle = OilThrottleFrame {
-            throttle: self.throttle.clone(),
-            next_recompute,
+        } else {
+            // Rate-limit the recompute, same as for surfaces.
+            let next_recompute = self.throttle.next_recompute(config.max_fps);
+            if self.throttle.is_pending() {
+                match next_recompute {
+                    None => self.effect.damage(),
+                    Some(next) => oil::request_catch_up(next),
+                }
+            }
+            OilThrottleFrame {
+                throttle: self.throttle.clone(),
+                next_recompute,
+                reuse_any_size: false,
+            }
         };
 
         let mut options = OilOptions::from(*config);
@@ -110,6 +130,28 @@ impl OverviewOil {
         let inner = &mut *inner;
 
         let progress = progress.clamp(0., 1.) as f32;
+
+        // The overview zoom can be faster than the paint-in should be, so when opening, paint in
+        // over at least `reveal-ms`. When closing, follow the progress.
+        let frame = oil::current_frame();
+        let reopened = frame.wrapping_sub(inner.last_frame) > 4;
+        inner.last_frame = frame;
+        if reopened || inner.opened_at.is_none() {
+            inner.opened_at = Some(Instant::now());
+            inner.last_progress = 0.;
+        }
+        let opening = progress >= inner.last_progress;
+        inner.last_progress = progress;
+        let mut reveal = progress;
+        let duration = Duration::from_millis(u64::from(config.reveal_ms));
+        if let (true, Some(opened_at), false) = (opening, inner.opened_at, duration.is_zero()) {
+            let t = (opened_at.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.);
+            reveal = reveal.min(t * t * (3. - 2. * t));
+            if t < 1. {
+                oil::request_catch_up(Instant::now() + Duration::from_millis(16));
+            }
+        }
+        let animating = reveal < 1.;
         if config.off || progress <= 0. {
             return;
         }
@@ -131,11 +173,8 @@ impl OverviewOil {
                     clip: None,
                     scale,
                 };
-                let appearance = EffectAppearance {
-                    reveal: progress,
-                    alpha: 1.,
-                };
-                push(effect.render(config, params, workspaces_strength, appearance));
+                let appearance = EffectAppearance { reveal, alpha: 1. };
+                push(effect.render(config, params, workspaces_strength, appearance, animating));
             }
         } else {
             inner.workspaces.clear();
@@ -164,11 +203,8 @@ impl OverviewOil {
                 clip: None,
                 scale,
             };
-            let appearance = EffectAppearance {
-                reveal: progress,
-                alpha: 1.,
-            };
-            push(effect.render(config, params, backdrop_strength, appearance));
+            let appearance = EffectAppearance { reveal, alpha: 1. };
+            push(effect.render(config, params, backdrop_strength, appearance, animating));
         } else {
             inner.backdrop = None;
         }
