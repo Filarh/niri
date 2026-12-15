@@ -261,7 +261,8 @@ impl FullscreenReveal {
             return;
         };
         let size = pill.buffer.logical_size();
-        let Ok(buffer) = TextureBuffer::from_memory_buffer(renderer.as_gles_renderer(), &pill.buffer)
+        let Ok(buffer) =
+            TextureBuffer::from_memory_buffer(renderer.as_gles_renderer(), &pill.buffer)
         else {
             return;
         };
@@ -270,7 +271,9 @@ impl FullscreenReveal {
         let target_y = self.top_inset + MARGIN;
         let y = target_y - (target_y + size.h) * (1. - value);
         let x = (output_size.w - size.w) / 2.;
-        let location = Point::from((x, y)).to_physical_precise_round(scale).to_logical(scale);
+        let location = Point::from((x, y))
+            .to_physical_precise_round(scale)
+            .to_logical(scale);
         let geo = Rectangle::new(location, size);
         self.last_geo.set(Some(geo));
 
@@ -376,7 +379,13 @@ fn render_pill(scale: f64, key: &PillKey) -> anyhow::Result<Pill> {
     let r = f64::from(height) / 2.;
     let (w, h) = (f64::from(width), f64::from(height));
     cr.new_sub_path();
-    cr.arc(w - r, r, r, -std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+    cr.arc(
+        w - r,
+        r,
+        r,
+        -std::f64::consts::FRAC_PI_2,
+        std::f64::consts::FRAC_PI_2,
+    );
     cr.arc(
         r,
         r,
