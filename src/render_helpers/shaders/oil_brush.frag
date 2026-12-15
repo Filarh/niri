@@ -136,7 +136,8 @@ void main() {
         // axis of the surface), and in dark areas, which should stay calm.
         float luma = alpha > 0.0 ? dot(rgb, LUMA) / alpha : 0.0;
         float strength = smoothstep(0.04, 0.25, luma) * mix(0.3, 1.0, coherence);
-        float paint = brush * strength * (streak + relief);
+        // Keep the modulation moderate, so that strong relief can't darken pixels to black.
+        float paint = clamp(brush * strength * (streak + relief), -0.35, 0.35);
         // Mostly multiplicative, so that dark areas stay calm, with a small additive part so
         // that the strokes stay visible on low-contrast mid tones.
         rgb = rgb * (1.0 + paint) + paint * 0.08 * alpha;
