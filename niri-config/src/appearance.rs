@@ -1193,6 +1193,12 @@ pub struct BackgroundEffect {
 
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
+
+    /// Color (unpremultiplied RGBA) to mix the oil paint towards by its alpha.
+    ///
+    /// Not set by rules; niri sets it at runtime, e.g. for the top layer revealed over a
+    /// fullscreen window.
+    pub oil_tint: Option<[f32; 4]>,
 }
 
 impl MergeWith<BackgroundEffectRule> for BackgroundEffect {

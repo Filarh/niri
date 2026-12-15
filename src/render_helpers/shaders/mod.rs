@@ -126,6 +126,7 @@ impl Shaders {
                     UniformName::new("noise", UniformType::_1f),
                     UniformName::new("saturation", UniformType::_1f),
                     UniformName::new("bg_color", UniformType::_4f),
+                    UniformName::new("tint", UniformType::_4f),
                 ],
             )
             .map_err(|err| {
@@ -152,6 +153,7 @@ impl Shaders {
                     UniformName::new("noise", UniformType::_1f),
                     UniformName::new("saturation", UniformType::_1f),
                     UniformName::new("bg_color", UniformType::_4f),
+                    UniformName::new("tint", UniformType::_4f),
                     UniformName::new("niri_mask", UniformType::_1i),
                     UniformName::new("geo_to_mask", UniformType::Matrix3x3),
                     UniformName::new("mask_threshold", UniformType::_1f),
@@ -180,6 +182,7 @@ impl Shaders {
                     UniformName::new("noise", UniformType::_1f),
                     UniformName::new("saturation", UniformType::_1f),
                     UniformName::new("bg_color", UniformType::_4f),
+                    UniformName::new("tint", UniformType::_4f),
                     UniformName::new("niri_reveal", UniformType::_1f),
                 ],
             )

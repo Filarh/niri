@@ -442,6 +442,7 @@ fullscreen-reveal {
     controls true
     reveal-top-layer true
     top-layer-oil-strength 2.0
+    // top-layer-tint "#1d1010a0"
     oil true
     exit-label "Exit fullscreen"
     close-label "Close"
@@ -457,6 +458,9 @@ fullscreen-reveal {
 - `reveal-top-layer`: whether to show the top layer over the fullscreen window.
 - `top-layer-oil-strength`: minimum `oil-strength` for top layer surfaces with the oil effect while they are revealed over the fullscreen window, from 0 to 4.
   The fullscreen window often has text right below the bar, which shorter strokes turn into ghostly glyphs; longer strokes smear it instead.
+- `top-layer-tint`: color to mix the oil paint of those top layer surfaces towards, by the color's alpha, while they are revealed over the fullscreen window.
+  High-contrast text below can still show through as smudges even with long strokes; a tint close to the bar's own background color (e.g. at 60% alpha) hides it.
+  Off by default.
 - `oil`: whether to paint the background behind the pill with the [oil paint effect](#oil).
 - `exit-label`, `close-label`: the button labels.
 - `background-color`, `text-color`: the colors of the pill.

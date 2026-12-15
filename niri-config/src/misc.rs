@@ -161,6 +161,7 @@ pub struct FullscreenReveal {
     pub controls: bool,
     pub reveal_top_layer: bool,
     pub top_layer_oil_strength: f64,
+    pub top_layer_tint: Option<Color>,
     pub oil: bool,
     pub exit_label: String,
     pub close_label: String,
@@ -177,6 +178,7 @@ impl Default for FullscreenReveal {
             controls: true,
             reveal_top_layer: true,
             top_layer_oil_strength: 2.,
+            top_layer_tint: None,
             oil: true,
             exit_label: String::from("Exit fullscreen"),
             close_label: String::from("Close"),
@@ -202,6 +204,8 @@ pub struct FullscreenRevealPart {
     pub reveal_top_layer: Option<bool>,
     #[knuffel(child, unwrap(argument))]
     pub top_layer_oil_strength: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child)]
+    pub top_layer_tint: Option<Color>,
     #[knuffel(child, unwrap(argument))]
     pub oil: Option<bool>,
     #[knuffel(child, unwrap(argument))]
@@ -235,6 +239,9 @@ impl MergeWith<FullscreenRevealPart> for FullscreenReveal {
             text_color,
         );
         merge!((self, part), top_layer_oil_strength);
+        if let Some(tint) = part.top_layer_tint {
+            self.top_layer_tint = Some(tint);
+        }
     }
 }
 

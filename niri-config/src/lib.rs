@@ -1669,6 +1669,7 @@ mod tests {
                 controls: true,
                 reveal_top_layer: true,
                 top_layer_oil_strength: 2.0,
+                top_layer_tint: None,
                 oil: true,
                 exit_label: "Exit fullscreen",
                 close_label: "Close",

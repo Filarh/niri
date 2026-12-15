@@ -4674,15 +4674,16 @@ impl Niri {
         } else {
             // A top layer revealed over a fullscreen window sits over arbitrary contents like
             // text; paint it with longer strokes so that the text doesn't show through as ghosts.
-            let min_strength = mon.has_fullscreen_above_top_layer().then_some(
-                self.config
-                    .borrow()
-                    .fullscreen_reveal
-                    .top_layer_oil_strength,
-            );
+            // Optionally also tint it, as high-contrast text still shows through as smudges.
+            let reveal_oil = mon.has_fullscreen_above_top_layer().then(|| {
+                let config = self.config.borrow();
+                let config = &config.fullscreen_reveal;
+                let tint = config.top_layer_tint.map(|c| [c.r, c.g, c.b, c.a]);
+                (config.top_layer_oil_strength, tint)
+            });
             for surface in layer_map.layers_on(Layer::Top) {
                 if let Some(mapped) = self.mapped_layer_surfaces.get(surface) {
-                    mapped.set_min_oil_strength(min_strength);
+                    mapped.set_fullscreen_reveal_oil(reveal_oil);
                 }
             }
 
