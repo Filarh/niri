@@ -251,7 +251,11 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                     if throttle.catch_up {
                         throttle.throttle.skipped(next);
                     }
-                    if inner.intermediate.as_ref().is_some_and(|t| t.size() != size) {
+                    if inner
+                        .intermediate
+                        .as_ref()
+                        .is_some_and(|t| t.size() != size)
+                    {
                         inner.intermediate_scaled = true;
                     }
                     return Ok(());
