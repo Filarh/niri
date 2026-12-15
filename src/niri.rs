@@ -4932,7 +4932,12 @@ impl Niri {
             // Render.
             self.closing_surfaces
                 .retain(|(_, closing)| !closing.is_done());
-            crate::render_helpers::oil::next_frame();
+            crate::render_helpers::oil::next_frame({
+                use std::hash::{Hash as _, Hasher as _};
+                let mut hasher = std::hash::DefaultHasher::new();
+                output.name().hash(&mut hasher);
+                hasher.finish()
+            });
             res = backend.render(self, output, target_presentation_time);
 
             // Schedule a frame for a rate-limited oil effect to catch up with its contents.

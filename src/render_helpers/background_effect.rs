@@ -41,14 +41,13 @@ pub struct BackgroundEffect {
     oil_throttle: Rc<OilThrottle>,
     /// When the oil effect started painting in.
     reveal_since: Option<Instant>,
-    /// Frame sequence number when the oil effect was last rendered.
-    reveal_last_frame: u64,
+    /// Frame when the oil effect was last rendered.
+    reveal_last_frame: oil::FrameId,
     /// Appearance of the oil effect in the last rendered frame.
     last_appearance: EffectAppearance,
 }
 
-/// If an effect wasn't rendered for this many frames, it paints in again when it reappears.
-const REVEAL_FRAME_GAP: u64 = 4;
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Options {
@@ -228,7 +227,7 @@ impl BackgroundEffect {
             options: Options::default(),
             oil_throttle: Rc::new(OilThrottle::default()),
             reveal_since: None,
-            reveal_last_frame: 0,
+            reveal_last_frame: oil::FrameId::default(),
             last_appearance: EffectAppearance::default(),
         }
     }
@@ -300,10 +299,8 @@ impl BackgroundEffect {
         let now = Instant::now();
         let frame = oil::current_frame();
 
-        // Paint in again if the effect wasn't shown in the last few frames.
-        if self.reveal_since.is_none()
-            || frame.wrapping_sub(self.reveal_last_frame) > REVEAL_FRAME_GAP
-        {
+        // Paint in again if the effect missed a frame on its output, i.e. it was hidden.
+        if self.reveal_since.is_none() || !frame.follows(self.reveal_last_frame) {
             self.reveal_since = Some(now);
         }
         self.reveal_last_frame = frame;

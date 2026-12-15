@@ -38,18 +38,45 @@ thread_local! {
     /// When a throttled oil effect needs a frame to catch up with its contents, if any.
     static CATCH_UP_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 
-    /// Sequence number of the frame being rendered, to tell when an effect appears.
-    static FRAME: Cell<u64> = const { Cell::new(0) };
+    /// Per-output frame sequence numbers, to tell when an effect appears.
+    static FRAMES: std::cell::RefCell<std::collections::HashMap<u64, u64>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+
+    /// The frame being rendered.
+    static CURRENT_FRAME: Cell<FrameId> = const { Cell::new(FrameId { output: 0, seq: 0 }) };
 }
 
-/// Advances the frame sequence number; call once per rendered output frame.
-pub fn next_frame() {
-    FRAME.set(FRAME.get().wrapping_add(1));
+/// Identifies a rendered output frame.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct FrameId {
+    /// Identifies the output.
+    pub output: u64,
+    /// Sequence number of the frame on that output.
+    pub seq: u64,
 }
 
-/// Sequence number of the frame being rendered.
-pub fn current_frame() -> u64 {
-    FRAME.get()
+impl FrameId {
+    /// Whether this frame directly follows `prev` on the same output (or is the same frame),
+    /// i.e. whether something rendered in `prev` didn't miss any frame since.
+    pub fn follows(self, prev: FrameId) -> bool {
+        self.output == prev.output && self.seq.wrapping_sub(prev.seq) <= 1
+    }
+}
+
+/// Starts a new frame for the output identified by `output`; call once per rendered output
+/// frame.
+pub fn next_frame(output: u64) {
+    let seq = FRAMES.with_borrow_mut(|frames| {
+        let seq = frames.entry(output).or_default();
+        *seq = seq.wrapping_add(1);
+        *seq
+    });
+    CURRENT_FRAME.set(FrameId { output, seq });
+}
+
+/// The frame being rendered.
+pub fn current_frame() -> FrameId {
+    CURRENT_FRAME.get()
 }
 
 /// Asks for a frame at `deadline`, so that a throttled oil effect can catch up with its contents

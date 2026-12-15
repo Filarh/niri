@@ -97,7 +97,7 @@ void main() {
         // painted in along brush strokes, so that it dissolves stroke by stroke as the surface
         // fades in or out.
         float mask = texture2D(niri_mask, coords_mask.xy).a;
-        float mask_reveal = clamp((mask - mask_threshold) / 0.3, 0.0, 1.0);
+        float mask_reveal = clamp((mask - mask_threshold) / 0.15, 0.0, 1.0);
         color = color * niri_stroke_reveal(min(niri_reveal, mask_reveal));
     }
 #elif defined(NIRI_REVEAL)
