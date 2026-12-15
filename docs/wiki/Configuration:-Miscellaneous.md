@@ -69,6 +69,7 @@ oil {
     sharpness 12
     downsample 2
     brush 1.0
+    // levels 10
     noise 0
     saturation 1.1
 }
@@ -435,6 +436,7 @@ oil {
     sharpness 12
     downsample 2
     brush 1.0
+    // levels 10
     noise 0
     saturation 1.1
 }
@@ -487,6 +489,17 @@ Set to `0` to disable it.
 ```kdl
 oil {
     brush 1.0
+}
+```
+
+#### `levels`
+
+Quantizes the colors to this many levels per channel, so that smooth gradients turn into flat patches of paint.
+By default, colors are not quantized; values around `8` to `12` give a painterly look.
+
+```kdl
+oil {
+    levels 10
 }
 ```
 

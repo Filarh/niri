@@ -65,6 +65,7 @@ pub struct OilOptions {
     pub sharpness: f64,
     pub downsample: u8,
     pub brush: f64,
+    pub levels: u8,
 }
 
 impl Default for OilOptions {
@@ -80,6 +81,7 @@ impl From<niri_config::Oil> for OilOptions {
             sharpness: config.sharpness,
             downsample: config.downsample,
             brush: config.brush,
+            levels: config.levels,
         }
     }
 }
@@ -123,6 +125,7 @@ struct OilProgramInternal {
     uniform_radius: ffi::types::GLint,
     uniform_sharpness: ffi::types::GLint,
     uniform_brush: ffi::types::GLint,
+    uniform_levels: ffi::types::GLint,
     attrib_vert: ffi::types::GLint,
 }
 
@@ -143,6 +146,7 @@ unsafe fn compile_program(gl: &ffi::Gles2, src: &str) -> Result<OilProgramIntern
         uniform_radius: gl.GetUniformLocation(program, c"radius".as_ptr()),
         uniform_sharpness: gl.GetUniformLocation(program, c"sharpness".as_ptr()),
         uniform_brush: gl.GetUniformLocation(program, c"brush".as_ptr()),
+        uniform_levels: gl.GetUniformLocation(program, c"levels".as_ptr()),
         attrib_vert: gl.GetAttribLocation(program, c"vert".as_ptr()),
     })
 }
@@ -288,6 +292,7 @@ impl Oil {
         let radius = options.radius_texels();
         let sharpness = options.sharpness as f32;
         let brush = options.brush as f32;
+        let levels = f32::from(options.levels);
 
         renderer.with_profiled_context(gpu_span_location!("Oil::render"), |gl| unsafe {
             while gl.GetError() != ffi::NO_ERROR {}
@@ -353,6 +358,7 @@ impl Oil {
             gl.Uniform2f(p.uniform_texel, 1. / size.w as f32, 1. / size.h as f32);
             gl.Uniform2f(p.uniform_small_texel, texel[0], texel[1]);
             gl.Uniform1f(p.uniform_brush, brush);
+            gl.Uniform1f(p.uniform_levels, levels);
             let srcs = [
                 (source, CLAMP),
                 (&textures.filtered, CLAMP),

@@ -1651,6 +1651,7 @@ mod tests {
                 sharpness: 12.0,
                 downsample: 2,
                 brush: 1.0,
+                levels: 0,
                 noise: 0.0,
                 saturation: 1.1,
             },
