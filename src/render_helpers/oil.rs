@@ -108,6 +108,7 @@ struct OilProgramInternal {
     uniform_tex: ffi::types::GLint,
     uniform_tfm: ffi::types::GLint,
     uniform_filtered: ffi::types::GLint,
+    uniform_small: ffi::types::GLint,
     uniform_texel: ffi::types::GLint,
     uniform_small_texel: ffi::types::GLint,
     uniform_offset: ffi::types::GLint,
@@ -126,6 +127,7 @@ unsafe fn compile_program(gl: &ffi::Gles2, src: &str) -> Result<OilProgramIntern
         uniform_tex: gl.GetUniformLocation(program, c"tex".as_ptr()),
         uniform_tfm: gl.GetUniformLocation(program, c"tfm".as_ptr()),
         uniform_filtered: gl.GetUniformLocation(program, c"filtered".as_ptr()),
+        uniform_small: gl.GetUniformLocation(program, c"small".as_ptr()),
         uniform_texel: gl.GetUniformLocation(program, c"texel".as_ptr()),
         uniform_small_texel: gl.GetUniformLocation(program, c"small_texel".as_ptr()),
         uniform_offset: gl.GetUniformLocation(program, c"offset".as_ptr()),
@@ -321,10 +323,11 @@ impl Oil {
             gl.UseProgram(p.program);
             gl.Uniform1i(p.uniform_filtered, 1);
             gl.Uniform1i(p.uniform_tfm, 2);
+            gl.Uniform1i(p.uniform_small, 3);
             gl.Uniform2f(p.uniform_texel, 1. / size.w as f32, 1. / size.h as f32);
             gl.Uniform2f(p.uniform_small_texel, texel[0], texel[1]);
             gl.Uniform1f(p.uniform_brush, brush);
-            let srcs = [source, &textures.filtered, &textures.tfm];
+            let srcs = [source, &textures.filtered, &textures.tfm, small_src];
             draw(gl, p, &srcs, &textures.output);
 
             gl.ActiveTexture(ffi::TEXTURE0);
