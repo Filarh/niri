@@ -4758,8 +4758,17 @@ impl Niri {
                         }
                     }
                 }
-                state.backdrop_buffer.color().components().map(f32::to_bits).hash(&mut hasher);
-                (output_size.w.to_bits(), output_size.h.to_bits(), scale.to_bits())
+                state
+                    .backdrop_buffer
+                    .color()
+                    .components()
+                    .map(f32::to_bits)
+                    .hash(&mut hasher);
+                (
+                    output_size.w.to_bits(),
+                    output_size.h.to_bits(),
+                    scale.to_bits(),
+                )
                     .hash(&mut hasher);
                 hasher.finish()
             };
