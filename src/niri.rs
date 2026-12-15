@@ -358,6 +358,8 @@ pub struct Niri {
     pub pointer_contents: PointContents,
     pub pointer_visibility: PointerVisibility,
     pub pointer_inactivity_timer: Option<RegistrationToken>,
+    /// Timer for a frame where rate-limited oil effects catch up with their contents.
+    pub oil_catch_up_timer: Option<(RegistrationToken, Instant)>,
     /// Whether the pointer inactivity timer got reset this event loop iteration.
     ///
     /// Used for limiting the reset to once per iteration, so that it's not spammed with high
@@ -2577,6 +2579,7 @@ impl Niri {
             pointer_contents: PointContents::default(),
             pointer_visibility: PointerVisibility::Visible,
             pointer_inactivity_timer: None,
+            oil_catch_up_timer: None,
             pointer_inactivity_timer_got_reset: false,
             notified_activity_this_iteration: false,
             pointer_inside_hot_corner: false,
@@ -3657,6 +3660,29 @@ impl Niri {
     }
 
     /// Schedules an immediate redraw on all outputs if one is not already scheduled.
+    /// Schedules a redraw at `deadline` for rate-limited oil effects to catch up.
+    ///
+    /// Unlike an ongoing animation, this doesn't keep redrawing every frame in between.
+    fn schedule_oil_catch_up(&mut self, deadline: Instant) {
+        if let Some((token, current)) = self.oil_catch_up_timer {
+            if current <= deadline {
+                return;
+            }
+            self.event_loop.remove(token);
+        }
+
+        let timer = Timer::from_deadline(deadline);
+        let token = self
+            .event_loop
+            .insert_source(timer, |_, _, state| {
+                state.niri.oil_catch_up_timer = None;
+                state.niri.queue_redraw_all();
+                TimeoutAction::Drop
+            })
+            .unwrap();
+        self.oil_catch_up_timer = Some((token, deadline));
+    }
+
     pub fn queue_redraw_all(&mut self) {
         for state in self.output_state.values_mut() {
             state.redraw_state = mem::take(&mut state.redraw_state).queue_redraw();
@@ -4617,10 +4643,9 @@ impl Niri {
             // Render.
             res = backend.render(self, output, target_presentation_time);
 
-            // Keep redrawing while a rate-limited oil effect catches up with its contents.
-            if crate::render_helpers::oil::take_redraw_request() {
-                let state = self.output_state.get_mut(output).unwrap();
-                state.unfinished_animations_remain = true;
+            // Schedule a frame for a rate-limited oil effect to catch up with its contents.
+            if let Some(deadline) = crate::render_helpers::oil::take_catch_up_request() {
+                self.schedule_oil_catch_up(deadline);
             }
         }
 

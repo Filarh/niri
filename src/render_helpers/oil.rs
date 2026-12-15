@@ -35,18 +35,22 @@ const NOISE_SIZE: i32 = 256;
 const MAX_DOWNSAMPLE: u8 = 4;
 
 thread_local! {
-    /// Whether an oil effect skipped a recompute and needs another frame to catch up.
-    static REDRAW_REQUESTED: Cell<bool> = const { Cell::new(false) };
+    /// When a throttled oil effect needs a frame to catch up with its contents, if any.
+    static CATCH_UP_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// Asks for another frame, so that a throttled oil effect can catch up with its contents.
-pub fn request_redraw() {
-    REDRAW_REQUESTED.set(true);
+/// Asks for a frame at `deadline`, so that a throttled oil effect can catch up with its contents
+/// even if nothing else changes by then.
+pub fn request_catch_up(deadline: Instant) {
+    let deadline = CATCH_UP_DEADLINE
+        .get()
+        .map_or(deadline, |current| current.min(deadline));
+    CATCH_UP_DEADLINE.set(Some(deadline));
 }
 
-/// Returns and clears whether an oil effect asked for another frame.
-pub fn take_redraw_request() -> bool {
-    REDRAW_REQUESTED.replace(false)
+/// Returns and clears the earliest requested catch-up frame time.
+pub fn take_catch_up_request() -> Option<Instant> {
+    CATCH_UP_DEADLINE.take()
 }
 
 /// Rate limiting of oil recomputation under continuous damage.
@@ -63,15 +67,14 @@ pub struct OilThrottle {
 }
 
 impl OilThrottle {
-    /// Whether enough time passed since the last recompute.
-    pub fn may_recompute(&self, max_fps: u8) -> bool {
+    /// When the next recompute is allowed, or `None` if it already is.
+    pub fn next_recompute(&self, max_fps: u8) -> Option<Instant> {
         if max_fps == 0 {
-            return true;
+            return None;
         }
         let interval = Duration::from_secs(1) / u32::from(max_fps);
-        self.last
-            .get()
-            .is_none_or(|last| last.elapsed() >= interval)
+        let next = self.last.get()? + interval;
+        (Instant::now() < next).then_some(next)
     }
 
     pub fn is_pending(&self) -> bool {
@@ -83,9 +86,9 @@ impl OilThrottle {
         self.pending.set(false);
     }
 
-    pub fn skipped(&self) {
+    pub fn skipped(&self, next_recompute: Instant) {
         self.pending.set(true);
-        request_redraw();
+        request_catch_up(next_recompute);
     }
 }
 
@@ -93,7 +96,8 @@ impl OilThrottle {
 #[derive(Debug, Clone)]
 pub struct OilThrottleFrame {
     pub throttle: Rc<OilThrottle>,
-    pub may_recompute: bool,
+    /// When the next recompute is allowed, or `None` if it already is.
+    pub next_recompute: Option<Instant>,
 }
 
 #[derive(Debug)]

@@ -336,18 +336,17 @@ impl BackgroundEffect {
             // Rate-limit the oil recompute. Once allowed again, damage the effect if a recompute
             // was skipped, so that it catches up even if nothing else changes.
             let oil_throttle = (filter == EffectFilter::Oil).then(|| {
-                let may_recompute = self.oil_throttle.may_recompute(self.oil_config.max_fps);
+                let next_recompute = self.oil_throttle.next_recompute(self.oil_config.max_fps);
                 if self.oil_throttle.is_pending() {
-                    if may_recompute {
-                        self.nonxray.damage();
-                    } else {
-                        // Keep redrawing until we can catch up.
-                        oil::request_redraw();
+                    match next_recompute {
+                        None => self.nonxray.damage(),
+                        // Make sure that a frame happens once we can catch up.
+                        Some(next) => oil::request_catch_up(next),
                     }
                 }
                 OilThrottleFrame {
                     throttle: self.oil_throttle.clone(),
-                    may_recompute,
+                    next_recompute,
                 }
             });
 
