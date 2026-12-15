@@ -59,10 +59,10 @@ void main() {
     if (coords_mask.x < 0.0 || 1.0 < coords_mask.x || coords_mask.y < 0.0 || 1.0 < coords_mask.y) {
         color = vec4(0.0);
     } else {
-        // Fully apply wherever the mask is not (nearly) transparent, with a short ramp to keep
-        // antialiased edges smooth.
+        // Apply where the mask is mostly opaque. The threshold keeps soft client-side shadows
+        // around a surface unaffected, and the short ramp keeps antialiased edges smooth.
         float mask = texture2D(niri_mask, coords_mask.xy).a;
-        color = color * clamp(mask * 32.0, 0.0, 1.0);
+        color = color * smoothstep(0.35, 0.6, mask);
     }
 #endif
 

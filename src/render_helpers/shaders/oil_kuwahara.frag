@@ -28,8 +28,9 @@ uniform float radius;
 // Exponent controlling how strongly the low-variance sectors win.
 uniform float sharpness;
 
-// Tuning parameter for the eccentricity of the ellipse.
-const float ALPHA = 1.0;
+// Tuning parameter for the eccentricity of the ellipse: smaller values stretch the kernel more
+// along the strokes, so that small features like text become strokes rather than blocks.
+const float ALPHA = 0.5;
 // cos(pi / 8) and sin^2(pi / 8).
 const float COS_PI_8 = 0.9238795;
 const float SIN2_PI_8 = 0.1464466;

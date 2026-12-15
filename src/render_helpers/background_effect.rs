@@ -262,8 +262,20 @@ impl BackgroundEffect {
 
         let damage = self.damage.render(params.geometry);
 
-        // Oil takes precedence over blur.
-        let oil = self.options.oil && !self.oil_config.off;
+        // Oil takes precedence over blur. Surfaces smaller than the filter kernel can't hold a
+        // meaningful painting (e.g. the sliver of a hidden dock), so they get no oil.
+        let min_size = f64::from(self.oil_config.radius) * 2.;
+        let fits_kernel = params.geometry.size.w >= min_size && params.geometry.size.h >= min_size;
+        let oil = self.options.oil && !self.oil_config.off && fits_kernel;
+        if self.options.oil
+            && !fits_kernel
+            && !self.options.blur
+            && self.options.noise.is_none()
+            && self.options.saturation.is_none()
+        {
+            // Oil was the only requested effect.
+            return;
+        }
         let blur = self.options.blur && !self.blur_config.off && !oil;
         let oil_options = oil.then_some(OilOptions::from(self.oil_config));
         let blur_options = blur.then_some(BlurOptions::from(self.blur_config));
