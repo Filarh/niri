@@ -87,7 +87,7 @@ void main() {
     vec3 d3 = c3.rgb - ref;
     vec4 dist = vec4(dot(d0, d0), dot(d1, d1), dot(d2, d2), dot(d3, d3));
     float best = min(min(dist.x, dist.y), min(dist.z, dist.w));
-    w *= exp(-(dist - best) * 400.0);
+    w *= exp(-(dist - best) * 3000.0);
     w /= max(w.x + w.y + w.z + w.w, 1e-6);
     vec4 color = c0 * w.x + c1 * w.y + c2 * w.z + c3 * w.w;
 
@@ -116,7 +116,7 @@ void main() {
         float ridge_lit = lic((px + light) / 5.0, t, 1.0);
         float ridge_shadow = lic((px - light) / 5.0, t, 1.0);
 
-        float streak = (bristles - 0.5) * 0.2;
+        float streak = (bristles - 0.5) * 0.3;
         float relief = (ridge_lit - ridge_shadow) * 0.5;
         float paint = brush * (streak + relief);
         // Mostly multiplicative, so that dark areas stay calm, with a small additive part so
