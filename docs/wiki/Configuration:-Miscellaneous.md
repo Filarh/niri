@@ -441,6 +441,7 @@ fullscreen-reveal {
     hide-delay-ms 1000
     controls true
     reveal-top-layer true
+    top-layer-oil-strength 2.0
     oil true
     exit-label "Exit fullscreen"
     close-label "Close"
@@ -454,6 +455,8 @@ fullscreen-reveal {
 - `hide-delay-ms`: how long after the pointer leaves the revealed area before hiding.
 - `controls`: whether to show the pill with the buttons.
 - `reveal-top-layer`: whether to show the top layer over the fullscreen window.
+- `top-layer-oil-strength`: minimum `oil-strength` for top layer surfaces with the oil effect while they are revealed over the fullscreen window, from 0 to 4.
+  The fullscreen window often has text right below the bar, which shorter strokes turn into ghostly glyphs; longer strokes smear it instead.
 - `oil`: whether to paint the background behind the pill with the [oil paint effect](#oil).
 - `exit-label`, `close-label`: the button labels.
 - `background-color`, `text-color`: the colors of the pill.
