@@ -24,7 +24,7 @@ uniform float peak;
 uniform vec4 color_low;
 uniform vec4 color_high;
 uniform vec4 color_peak;
-// Glow width along the outline: 24 values evenly spaced from the bottom center clockwise.
+// Glow width along the outline: 24 values for equal stretches from the bottom center clockwise.
 uniform vec4 profile0;
 uniform vec4 profile1;
 uniform vec4 profile2;
@@ -137,8 +137,9 @@ float catmull_rom(float x) {
     return 0.0;
 }
 
+// Values sit at the middle of 24 equal stretches of the outline.
 float knot(float value, float index, float pos) {
-    float x = pos * 24.0 - index;
+    float x = pos * 24.0 - index - 0.5;
     // Wrap around the closed outline.
     x -= 24.0 * floor((x + 12.0) / 24.0);
     return value * catmull_rom(x);

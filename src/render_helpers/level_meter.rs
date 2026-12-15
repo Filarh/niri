@@ -53,7 +53,7 @@ pub struct Visual {
     pub glow_width: f32,
     pub level: f32,
     pub peak: f32,
-    /// Glow width along the outline from the bottom center clockwise, in [0, 1].
+    /// Glow width for equal stretches of the outline from the bottom center clockwise, in [0, 1].
     pub profile: [f32; PROFILE_LEN],
     /// Spikes as position, length, width, alpha.
     pub spikes: [[f32; 4]; SPIKES_LEN],

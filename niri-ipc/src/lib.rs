@@ -963,8 +963,8 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         peak: Option<f64>,
 
-        /// Width of the glow along the window outline, as values between 0 and 1 evenly spaced
-        /// along it, starting at the bottom center and going clockwise.
+        /// Width of the glow along the window outline, as values between 0 and 1 for equal
+        /// stretches of it, starting at the bottom center and going clockwise.
         ///
         /// The glow is interpolated smoothly between the values. If empty, the glow follows the
         /// level evenly.

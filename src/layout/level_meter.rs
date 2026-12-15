@@ -156,8 +156,8 @@ impl LevelMeter {
     }
 }
 
-/// Resamples a profile of any length to the shader's fixed number of values, evenly spaced along
-/// the outline. An empty profile follows the level evenly.
+/// Resamples a profile of any length to the shader's fixed number of values, each for an equal
+/// stretch of the outline. An empty profile follows the level evenly.
 fn resample_profile(profile: &[f32], level: f32) -> [f32; PROFILE_LEN] {
     let n = profile.len();
     if n == 0 {
@@ -169,9 +169,9 @@ fn resample_profile(profile: &[f32], level: f32) -> [f32; PROFILE_LEN] {
         return rv;
     }
 
-    // Linear interpolation around the closed outline.
+    // Linear interpolation around the closed outline, between the middles of the stretches.
     std::array::from_fn(|i| {
-        let pos = i as f32 * n as f32 / PROFILE_LEN as f32;
+        let pos = ((i as f32 + 0.5) * n as f32 / PROFILE_LEN as f32 - 0.5).rem_euclid(n as f32);
         let a = pos.floor() as usize % n;
         let b = (a + 1) % n;
         let t = pos.fract();
