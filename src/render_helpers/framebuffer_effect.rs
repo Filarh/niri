@@ -675,7 +675,9 @@ impl<'render> RenderElement<TtyRenderer<'render>> for FramebufferEffectElement {
 impl Inner {
     /// Whether this was created for the renderer with `context_id`.
     fn is_for(&self, context_id: &ContextId<GlesTexture>) -> bool {
-        self.oil.as_ref().is_none_or(|oil| oil.context_id() == *context_id)
+        self.oil
+            .as_ref()
+            .is_none_or(|oil| oil.context_id() == *context_id)
     }
 
     fn new(renderer: &mut GlesRenderer) -> Self {
