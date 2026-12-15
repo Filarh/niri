@@ -546,6 +546,8 @@ impl<W: LayoutElement> Tile<W> {
             animated_tile_size,
             level,
             self.window.border_level_peak(),
+            self.window.border_level_profile(),
+            self.window.border_level_drops(),
             radius,
             self.scale,
             1. - expanded_progress as f32,

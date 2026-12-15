@@ -95,6 +95,9 @@ layout {
     level-meter {
         // off
         on
+        style "glow"
+        glow-width 16
+        splatter-distance 40
         width 4
         low-color "#ffb3b4"
         high-color "#f2c14e"
@@ -548,23 +551,29 @@ layout {
 Every window has a *border level* between 0 and 1, which external tools can set through IPC to visualize a changing per-window value, such as the window's audio level.
 For example, [niri-vu](https://github.com/Filarh/niri-vu) sets it to the audio level of every window that plays sound.
 
-While a window's level is above 0, the level meter lights up around it, like a VU meter wrapped around the window.
-The lit part starts at the bottom center of the window and grows along both sides in proportion to the level, reaching the top center at level 1.
-It gets slightly thicker and glows more as the level rises.
-An optional peak level shows as a small peak-hold mark ahead of the lit part.
-
-The meter is drawn outside the window like the focus ring, and on top of the focus ring.
-It takes no space in the layout, shows on every window with a level, focused or not, and doesn't need the focus ring or the border to be on.
+While a window's level is above 0, the level meter lights up around it.
+It is drawn outside the window like the focus ring and on top of the focus ring, takes no space in the layout, and shows on every window with a level, focused or not, without needing the focus ring or the border to be on.
 At level 0 (the default) nothing is drawn, so windows look exactly as usual.
 It is hidden on maximized and fullscreen windows.
 
-`width` sets how far in logical pixels the meter extends out from the window.
+There are two styles.
+
+With `style "glow"` (the default), the meter is a glow around the whole window whose width varies along the outline, following a *profile* of values set through IPC, so that each stretch of the outline can swell on its own.
+For example, niri-vu wraps the audio spectrum around the window: bass at the bottom, highs at the top.
+`glow-width` is how far in logical pixels the glow reaches where its profile is at 1.
+Ink *drops* set through IPC pinch off the glow and fly away: a short neck of ink stretches out and snaps, releasing a round drop, up to `splatter-distance` logical pixels further out.
+Where the glow is wider it turns from `low-color` through `high-color` to `peak-color`, and drops are dark `peak-color` ink with a `high-color` rim.
+
+With `style "arc"`, the lit part starts at the bottom center of the window and grows along both sides in proportion to the level, reaching the top center at level 1, and an optional peak level shows as a small peak-hold mark ahead of it.
+`width` sets how far in logical pixels the arc extends out from the window, and it gets slightly thicker as the level rises.
 The colors go along the scale: `low-color` at the bottom, blending into `high-color` in the upper middle, and into `peak-color` near the top, which also colors the peak-hold mark.
 
 ```kdl
 layout {
     level-meter {
-        width 4
+        style "glow"
+        glow-width 16
+        splatter-distance 40
         low-color "#ffb3b4"
         high-color "#f2c14e"
         peak-color "#e0304a"
@@ -574,8 +583,11 @@ layout {
 
 The level is not saved anywhere: it starts at 0 for new windows and goes away when the window closes.
 
+The profile and drops can only be set through the JSON IPC, see `SetWindowBorderLevel` in the niri-ipc documentation.
+From the command line you can set the level, which the glow follows evenly when no profile is set:
+
 ```sh
-# Set the level of the window with id 12, with a peak-hold mark at 0.9.
+# Set the level of the window with id 12, with a peak-hold mark at 0.9 for the arc style.
 niri msg action set-window-border-level --id 12 0.75 --peak 0.9
 
 # Remove it.

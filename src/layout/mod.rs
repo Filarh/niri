@@ -257,6 +257,16 @@ pub trait LayoutElement {
         0.
     }
 
+    /// Glow width profile along the outline, in [0, 1], shown by the level meter.
+    fn border_level_profile(&self) -> &[f32] {
+        &[]
+    }
+
+    /// Ink drops shown by the level meter.
+    fn border_level_drops(&self) -> &[niri_ipc::BorderDrop] {
+        &[]
+    }
+
     fn configure_intent(&self) -> ConfigureIntent;
     fn send_pending_configure(&mut self);
 
