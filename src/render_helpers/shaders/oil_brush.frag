@@ -30,6 +30,8 @@ uniform vec2 texel;
 uniform vec2 small_texel;
 // Strength of the brush texture.
 uniform float brush;
+// Number of color levels per channel, or 0 to disable quantization.
+uniform float levels;
 // 256×256 random lattice values, repeating.
 uniform sampler2D noise;
 
@@ -75,6 +77,13 @@ void main() {
     vec3 rgb = color.rgb;
     float alpha = src.a;
 
+    if (levels > 0.0) {
+        // Quantize in a perceptual-ish (gamma 2) space so that gradients become flat patches.
+        vec3 straight = alpha > 0.0 ? rgb / alpha : rgb;
+        vec3 q = floor(sqrt(clamp(straight, 0.0, 1.0)) * levels + 0.5) / levels;
+        rgb = q * q * alpha;
+    }
+
     if (brush > 0.0) {
         vec2 t = texture2D(tfm, v_coords).xy * 2.0 - 1.0;
         float len = length(t);
@@ -92,9 +101,12 @@ void main() {
         float ridge_lit = lic((px + light) / 5.0, t, 1.0);
         float ridge_shadow = lic((px - light) / 5.0, t, 1.0);
 
-        float streak = (bristles - 0.5) * 0.14;
-        float relief = (ridge_lit - ridge_shadow) * 0.35;
-        rgb *= 1.0 + brush * (streak + relief);
+        float streak = (bristles - 0.5) * 0.2;
+        float relief = (ridge_lit - ridge_shadow) * 0.5;
+        float paint = brush * (streak + relief);
+        // Mostly multiplicative, so that dark areas stay calm, with a small additive part so
+        // that the strokes stay visible on low-contrast mid tones.
+        rgb = rgb * (1.0 + paint) + paint * 0.08 * alpha;
     }
 
     gl_FragColor = vec4(clamp(rgb, vec3(0.0), vec3(alpha)), alpha);

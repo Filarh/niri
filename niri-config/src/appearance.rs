@@ -1084,6 +1084,7 @@ pub struct Oil {
     pub sharpness: f64,
     pub downsample: u8,
     pub brush: f64,
+    pub levels: u8,
     pub noise: f64,
     pub saturation: f64,
 }
@@ -1096,6 +1097,7 @@ impl Default for Oil {
             sharpness: 12.,
             downsample: 2,
             brush: 1.,
+            levels: 0,
             noise: 0.,
             saturation: 1.1,
         }
@@ -1117,6 +1119,8 @@ pub struct OilPart {
     #[knuffel(child, unwrap(argument))]
     pub brush: Option<FloatOrInt<0, 10>>,
     #[knuffel(child, unwrap(argument))]
+    pub levels: Option<u8>,
+    #[knuffel(child, unwrap(argument))]
     pub noise: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
     pub saturation: Option<FloatOrInt<0, 1000>>,
@@ -1129,7 +1133,7 @@ impl MergeWith<OilPart> for Oil {
             self.off = false;
         }
 
-        merge_clone!((self, part), radius, downsample);
+        merge_clone!((self, part), radius, downsample, levels);
         merge!((self, part), sharpness, brush, noise, saturation);
     }
 }
@@ -1498,6 +1502,7 @@ mod tests {
                 sharpness 10.5
                 downsample 1
                 brush 0.5
+                levels 8
                 saturation 1.2
             }
 
@@ -1524,6 +1529,7 @@ mod tests {
                 sharpness: 10.5,
                 downsample: 1,
                 brush: 0.5,
+                levels: 8,
                 noise: 0.,
                 saturation: 1.2,
             }
