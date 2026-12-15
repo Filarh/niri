@@ -53,7 +53,7 @@ Global blur settings are configured in the [`blur {}` config section](./Configur
 <sup>Since: next release</sup>
 
 The oil paint effect repaints the background behind a window or layer surface as an oil painting, using an anisotropic Kuwahara filter.
-The filter smooths flat areas into brush strokes that follow the direction of the edges, while keeping the edges themselves sharp.
+The filter flattens the background into patches of paint elongated along the direction of the edges, while keeping the edges themselves crisp, and adds a brush texture with bristle streaks that follow the strokes.
 
 Enable it with the `oil true` background effect rule:
 
@@ -92,7 +92,7 @@ With `xray false`, the effect paints whatever is actually behind the surface, bu
 When both `oil` and `blur` are enabled for a surface (for example, because the app requests blur through `ext-background-effect`), the oil paint effect is used instead of blur.
 
 Global oil paint settings, such as the brush size, are configured in the [`oil {}` config section](./Configuration:-Miscellaneous.md#oil).
-On weak GPUs, keep `radius` small and `downsample` at `2` or more.
+On weak GPUs, keep `radius` small and `downsample` at `2` or more, and prefer enabling it on small surfaces like bars and docks.
 
 ### Xray
 

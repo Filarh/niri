@@ -65,11 +65,12 @@ blur {
 
 oil {
     // off
-    radius 4
-    sharpness 8
+    radius 8
+    sharpness 12
     downsample 2
+    brush 1.0
     noise 0
-    saturation 1
+    saturation 1.1
 }
 ```
 
@@ -430,11 +431,12 @@ See the [window effects page](./Window-Effects.md#oil-paint) for an overview.
 // These are the default values:
 oil {
     // off
-    radius 4
-    sharpness 8
+    radius 8
+    sharpness 12
     downsample 2
+    brush 1.0
     noise 0
-    saturation 1
+    saturation 1.1
 }
 ```
 
@@ -450,28 +452,40 @@ oil {
 
 #### `radius` and `downsample`
 
-`radius` is the filter kernel radius in pixels of the downsampled image, from `1` to `8`.
-Larger values produce bigger brush strokes, but the GPU cost grows with the square of the radius.
+`radius` is the radius of the filter kernel in pixels, which sets the size of the paint patches.
 
-`downsample` is the factor by which the background is downsampled before filtering, from `1` (full resolution) to `4`.
-The filter runs on the downsampled image and the result is upscaled back, so the effective brush size on screen is roughly `radius × downsample` pixels.
-Downsampling by `2` makes the filter about four times cheaper than at full resolution.
+`downsample` trades detail for speed, from `1` to `4`.
+The local stroke direction is computed on the background downsampled by this factor, and the filter kernel samples only every `downsample`-th pixel.
+The filter itself still runs at full resolution, so the edges between paint patches stay crisp.
+
+The GPU cost grows with the square of `radius / downsample`, which is capped at `8`.
 
 ```kdl
 oil {
-    radius 4
+    radius 8
     downsample 2
 }
 ```
 
 #### `sharpness`
 
-Controls how strongly the most uniform parts of the kernel win over the others.
-Higher values produce sharper edges between brush strokes, lower values give a softer, blurrier look.
+Controls how strongly the most uniform part of the kernel wins over the others.
+Higher values produce flatter patches with crisper edges, lower values give a softer look.
 
 ```kdl
 oil {
-    sharpness 8
+    sharpness 12
+}
+```
+
+#### `brush`
+
+Strength of the brush texture: bristle streaks that follow the direction of the strokes, with a slight relief as if lit from the top left.
+Set to `0` to disable it.
+
+```kdl
+oil {
+    brush 1.0
 }
 ```
 
@@ -483,6 +497,6 @@ They can be overridden per window and layer with the `noise` and `saturation` ba
 ```kdl
 oil {
     noise 0
-    saturation 1.2
+    saturation 1.1
 }
 ```

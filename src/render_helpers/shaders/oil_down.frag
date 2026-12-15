@@ -4,7 +4,7 @@
 //
 // The four bilinear taps sit a quarter of a destination pixel away from the center, so for a
 // downsampling factor of 2 (and 4) they average exactly the source pixels covered by the
-// destination pixel. With a zero offset, this is a plain bilinear copy (used for upsampling).
+// destination pixel.
 
 precision highp float;
 

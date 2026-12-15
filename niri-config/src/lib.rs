@@ -1647,11 +1647,12 @@ mod tests {
             },
             oil: Oil {
                 off: false,
-                radius: 4,
-                sharpness: 8.0,
+                radius: 8,
+                sharpness: 12.0,
                 downsample: 2,
+                brush: 1.0,
                 noise: 0.0,
-                saturation: 1.0,
+                saturation: 1.1,
             },
             gestures: Gestures {
                 dnd_edge_view_scroll: DndEdgeViewScroll {
