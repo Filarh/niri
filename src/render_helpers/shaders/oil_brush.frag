@@ -30,24 +30,14 @@ uniform vec2 texel;
 uniform vec2 small_texel;
 // Strength of the brush texture.
 uniform float brush;
+// 256×256 random lattice values, repeating.
+uniform sampler2D noise;
 
 const float SQRT_HALF = 0.7071068;
 
-float hash(vec2 p) {
-    p = fract(p * vec2(0.1031, 0.1030));
-    p += dot(p, p.yx + 33.33);
-    return fract((p.x + p.y) * p.x);
-}
-
+// Value noise with lattice cells of 1 unit, from the repeating noise texture.
 float value_noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash(i);
-    float b = hash(i + vec2(1.0, 0.0));
-    float c = hash(i + vec2(0.0, 1.0));
-    float d = hash(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    return texture2D(noise, (p + 0.5) / 256.0).r;
 }
 
 // Noise integrated along the stroke direction t over 8 * spacing noise cells, in [0, 1].
