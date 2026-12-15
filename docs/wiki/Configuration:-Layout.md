@@ -96,8 +96,8 @@ layout {
         // off
         on
         style "glow"
-        glow-width 12
-        spike-length 40
+        glow-width 16
+        splatter-distance 40
         width 4
         low-color "#ffb3b4"
         high-color "#f2c14e"
@@ -561,8 +561,8 @@ There are two styles.
 With `style "glow"` (the default), the meter is a glow around the whole window whose width varies along the outline, following a *profile* of values set through IPC, so that each stretch of the outline can swell on its own.
 For example, niri-vu wraps the audio spectrum around the window: bass at the bottom, highs at the top.
 `glow-width` is how far in logical pixels the glow reaches where its profile is at 1.
-Ink *spikes* set through IPC burst out of the glow as tapered brush strokes, reaching up to `spike-length` logical pixels further out.
-Where the glow is wider it turns from `low-color` through `high-color` to `peak-color`, and spikes go from `high-color` at their base to `peak-color` at their tip.
+Ink *drops* set through IPC pinch off the glow and fly away: a short neck of ink stretches out and snaps, releasing a round drop, up to `splatter-distance` logical pixels further out.
+Where the glow is wider it turns from `low-color` through `high-color` to `peak-color`, and drops are dark `peak-color` ink with a `high-color` rim.
 
 With `style "arc"`, the lit part starts at the bottom center of the window and grows along both sides in proportion to the level, reaching the top center at level 1, and an optional peak level shows as a small peak-hold mark ahead of it.
 `width` sets how far in logical pixels the arc extends out from the window, and it gets slightly thicker as the level rises.
@@ -572,8 +572,8 @@ The colors go along the scale: `low-color` at the bottom, blending into `high-co
 layout {
     level-meter {
         style "glow"
-        glow-width 12
-        spike-length 40
+        glow-width 16
+        splatter-distance 40
         low-color "#ffb3b4"
         high-color "#f2c14e"
         peak-color "#e0304a"
@@ -583,7 +583,7 @@ layout {
 
 The level is not saved anywhere: it starts at 0 for new windows and goes away when the window closes.
 
-The profile and spikes can only be set through the JSON IPC, see `SetWindowBorderLevel` in the niri-ipc documentation.
+The profile and drops can only be set through the JSON IPC, see `SetWindowBorderLevel` in the niri-ipc documentation.
 From the command line you can set the level, which the glow follows evenly when no profile is set:
 
 ```sh

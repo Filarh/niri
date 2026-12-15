@@ -1,12 +1,10 @@
 use std::iter::zip;
 
 use niri_config::{CornerRadius, LevelMeterStyle};
-use niri_ipc::BorderSpike;
+use niri_ipc::BorderDrop;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use crate::render_helpers::level_meter::{
-    LevelMeterRenderElement, Visual, PROFILE_LEN, SPIKES_LEN,
-};
+use crate::render_helpers::level_meter::{LevelMeterRenderElement, Visual, DROPS_LEN, PROFILE_LEN};
 use crate::render_helpers::renderer::NiriRenderer;
 
 /// Level meter around a window, shown while the window's level is above zero.
@@ -48,7 +46,7 @@ impl LevelMeter {
         level: f32,
         peak: f32,
         profile: &[f32],
-        spikes: &[BorderSpike],
+        drops: &[BorderDrop],
         radius: CornerRadius,
         scale: f64,
         alpha: f32,
@@ -66,7 +64,7 @@ impl LevelMeter {
         // How far out the meter draws.
         let reach = match self.config.style {
             LevelMeterStyle::Arc => width,
-            LevelMeterStyle::Glow => glow_width + ceil(self.config.spike_length),
+            LevelMeterStyle::Glow => glow_width + ceil(self.config.splatter_distance),
         };
         let radius = radius.fit_to(win_size.w as f32, win_size.h as f32);
 
@@ -114,7 +112,7 @@ impl LevelMeter {
             level,
             peak,
             profile: resample_profile(profile, level),
-            spikes: pack_spikes(spikes),
+            drops: pack_drops(drops),
             low_color: self.config.low_color,
             high_color: self.config.high_color,
             peak_color: self.config.peak_color,
@@ -179,16 +177,21 @@ fn resample_profile(profile: &[f32], level: f32) -> [f32; PROFILE_LEN] {
     })
 }
 
-/// Packs spikes into the shader's fixed number of slots, unused ones fully transparent.
-fn pack_spikes(spikes: &[BorderSpike]) -> [[f32; 4]; SPIKES_LEN] {
-    let mut rv = [[0.; 4]; SPIKES_LEN];
-    for (slot, spike) in zip(&mut rv, spikes) {
+/// Packs drops into the shader's fixed number of slots, unused ones fully transparent.
+fn pack_drops(drops: &[BorderDrop]) -> [[f32; 8]; DROPS_LEN] {
+    let mut rv = [[0.; 8]; DROPS_LEN];
+    for (slot, drop) in zip(&mut rv, drops) {
         *slot = [
-            spike.position as f32,
-            spike.length as f32,
-            spike.width as f32,
-            spike.alpha as f32,
-        ];
+            drop.position,
+            drop.distance,
+            drop.size,
+            drop.alpha,
+            drop.base,
+            drop.neck,
+            0.,
+            0.,
+        ]
+        .map(|v| v as f32);
     }
     rv
 }

@@ -2302,7 +2302,7 @@ impl State {
                 level,
                 peak,
                 profile,
-                spikes,
+                drops,
             } => {
                 let id = id.or_else(|| self.niri.layout.focus().map(|mapped| mapped.id().get()));
                 if let Some(id) = id {
@@ -2311,7 +2311,7 @@ impl State {
                     let mut redraw_output = None;
                     self.niri.layout.with_windows_mut(|mapped, output| {
                         if mapped.id().get() == id
-                            && mapped.set_border_level(level as f32, peak, &profile, &spikes)
+                            && mapped.set_border_level(level as f32, peak, &profile, &drops)
                         {
                             redraw_output = output.cloned();
                         }

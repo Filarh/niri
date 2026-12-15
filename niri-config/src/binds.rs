@@ -374,7 +374,7 @@ pub enum Action {
         level: f64,
         peak: Option<f64>,
         profile: Vec<f64>,
-        spikes: Vec<niri_ipc::BorderSpike>,
+        drops: Vec<niri_ipc::BorderDrop>,
     },
     #[knuffel(skip)]
     LoadConfigFile(#[knuffel(argument)] Option<String>),
@@ -713,13 +713,13 @@ impl From<niri_ipc::Action> for Action {
                 level,
                 peak,
                 profile,
-                spikes,
+                drops,
             } => Self::SetWindowBorderLevel {
                 id,
                 level,
                 peak,
                 profile,
-                spikes,
+                drops,
             },
             niri_ipc::Action::LoadConfigFile { path } => Self::LoadConfigFile(path),
         }

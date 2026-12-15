@@ -642,8 +642,8 @@ pub struct LevelMeter {
     pub width: f64,
     /// Widest the glow gets where the profile is at its maximum.
     pub glow_width: f64,
-    /// Longest an ink spike reaches out from the glow.
-    pub spike_length: f64,
+    /// How far out from the glow ink drops fly.
+    pub splatter_distance: f64,
     /// Color at the bottom of the scale.
     pub low_color: Color,
     /// Color in the upper middle of the scale.
@@ -658,8 +658,8 @@ impl Default for LevelMeter {
             off: false,
             style: LevelMeterStyle::Glow,
             width: 4.,
-            glow_width: 12.,
-            spike_length: 40.,
+            glow_width: 16.,
+            splatter_distance: 40.,
             low_color: Color::from_rgba8_unpremul(0xff, 0xb3, 0xb4, 255),
             high_color: Color::from_rgba8_unpremul(0xf2, 0xc1, 0x4e, 255),
             peak_color: Color::from_rgba8_unpremul(0xe0, 0x30, 0x4a, 255),
@@ -674,14 +674,14 @@ impl MergeWith<LevelMeterPart> for LevelMeter {
             self.off = false;
         }
 
-        merge!((self, part), width, glow_width, spike_length);
+        merge!((self, part), width, glow_width, splatter_distance);
         merge_clone!((self, part), style, low_color, high_color, peak_color);
     }
 }
 
 #[derive(knuffel::DecodeScalar, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum LevelMeterStyle {
-    /// A glow whose width varies along the outline, with ink spikes bursting out of it.
+    /// A glow whose width varies along the outline, with ink drops flying off it.
     #[default]
     Glow,
     /// An arc that grows from the bottom center along both sides with the level.
@@ -701,7 +701,7 @@ pub struct LevelMeterPart {
     #[knuffel(child, unwrap(argument))]
     pub glow_width: Option<FloatOrInt<0, 256>>,
     #[knuffel(child, unwrap(argument))]
-    pub spike_length: Option<FloatOrInt<0, 256>>,
+    pub splatter_distance: Option<FloatOrInt<0, 256>>,
     #[knuffel(child)]
     pub low_color: Option<Color>,
     #[knuffel(child)]
@@ -1394,7 +1394,10 @@ mod tests {
         assert_eq!(meter.style, LevelMeterStyle::Arc);
         assert_eq!(meter.width, 6.);
         assert_eq!(meter.glow_width, 20.);
-        assert_eq!(meter.spike_length, LevelMeter::default().spike_length);
+        assert_eq!(
+            meter.splatter_distance,
+            LevelMeter::default().splatter_distance
+        );
         assert_eq!(meter.peak_color, Color::from_rgba8_unpremul(255, 0, 0, 255));
         assert_eq!(meter.low_color, LevelMeter::default().low_color);
 

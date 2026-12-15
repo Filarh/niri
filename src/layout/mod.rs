@@ -261,8 +261,8 @@ pub trait LayoutElement {
         &[]
     }
 
-    /// Ink spikes shown by the level meter.
-    fn border_level_spikes(&self) -> &[niri_ipc::BorderSpike] {
+    /// Ink drops shown by the level meter.
+    fn border_level_drops(&self) -> &[niri_ipc::BorderDrop] {
         &[]
     }
 

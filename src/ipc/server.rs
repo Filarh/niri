@@ -486,7 +486,7 @@ fn validate_action(action: &Action) -> Result<(), String> {
         level,
         peak,
         profile,
-        spikes,
+        drops,
         ..
     } = action
     {
@@ -505,18 +505,20 @@ fn validate_action(action: &Action) -> Result<(), String> {
         if let Some(value) = profile.iter().find(|v| !unit.contains(*v)) {
             return Err(format!("profile values must be between 0 and 1: {value}"));
         }
-        if spikes.len() > 16 {
-            return Err(String::from("there can be at most 16 spikes"));
+        if drops.len() > 16 {
+            return Err(String::from("there can be at most 16 drops"));
         }
-        for spike in spikes {
-            let valid = unit.contains(&spike.position)
-                && (0. ..=256.).contains(&spike.length)
-                && (0. ..=64.).contains(&spike.width)
-                && unit.contains(&spike.alpha);
+        for drop in drops {
+            let valid = unit.contains(&drop.position)
+                && unit.contains(&drop.base)
+                && unit.contains(&drop.neck)
+                && (0. ..=256.).contains(&drop.distance)
+                && (0. ..=16.).contains(&drop.size)
+                && unit.contains(&drop.alpha);
             if !valid {
                 return Err(format!(
-                    "spike position and alpha must be between 0 and 1, length between 0 and \
-                     256, and width between 0 and 64: {spike:?}"
+                    "drop position, base, neck and alpha must be between 0 and 1, distance \
+                     between 0 and 256, and size between 0 and 16: {drop:?}"
                 ));
             }
         }

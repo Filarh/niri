@@ -21,15 +21,24 @@ pub const PROFILE_NAMES: [&str; PROFILE_LEN / 4] = [
     "profile0", "profile1", "profile2", "profile3", "profile4", "profile5",
 ];
 
-/// Uniform names of the spikes.
-pub const SPIKE_NAMES: [&str; SPIKES_LEN] = [
-    "spike0", "spike1", "spike2", "spike3", "spike4", "spike5", "spike6", "spike7",
+/// Uniform names of the drops, two four-value halves each.
+pub const DROP_NAMES: [[&str; 2]; DROPS_LEN] = [
+    ["drop0a", "drop0b"],
+    ["drop1a", "drop1b"],
+    ["drop2a", "drop2b"],
+    ["drop3a", "drop3b"],
+    ["drop4a", "drop4b"],
+    ["drop5a", "drop5b"],
+    ["drop6a", "drop6b"],
+    ["drop7a", "drop7b"],
+    ["drop8a", "drop8b"],
+    ["drop9a", "drop9b"],
 ];
 
 /// Renders a part of a level meter around a window.
 ///
 /// With the glow style, it draws a glow around the window whose width varies along the outline,
-/// with ink spikes bursting out of it. With the arc style, it lights up the window outline from
+/// with ink drops flying off it. With the arc style, it lights up the window outline from
 /// its bottom center along both sides, in proportion to the level.
 #[derive(Debug, Clone)]
 pub struct LevelMeterRenderElement {
@@ -40,8 +49,8 @@ pub struct LevelMeterRenderElement {
 /// Number of glow width values along the outline that the shader takes.
 pub const PROFILE_LEN: usize = 24;
 
-/// Number of ink spikes that the shader draws at most.
-pub const SPIKES_LEN: usize = 8;
+/// Number of ink drops that the shader draws at most.
+pub const DROPS_LEN: usize = 10;
 
 /// What the meter shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,8 +64,8 @@ pub struct Visual {
     pub peak: f32,
     /// Glow width for equal stretches of the outline from the bottom center clockwise, in [0, 1].
     pub profile: [f32; PROFILE_LEN],
-    /// Spikes as position, length, width, alpha.
-    pub spikes: [[f32; 4]; SPIKES_LEN],
+    /// Drops as position, distance, size, alpha, base, neck, and two unused values.
+    pub drops: [[f32; 8]; DROPS_LEN],
     pub low_color: Color,
     pub high_color: Color,
     pub peak_color: Color,
@@ -90,7 +99,7 @@ impl LevelMeterRenderElement {
                     level: 0.,
                     peak: 0.,
                     profile: [0.; PROFILE_LEN],
-                    spikes: [[0.; 4]; SPIKES_LEN],
+                    drops: [[0.; 8]; DROPS_LEN],
                     low_color: Default::default(),
                     high_color: Default::default(),
                     peak_color: Default::default(),
@@ -157,7 +166,18 @@ impl LevelMeterRenderElement {
                 [p[i * 4], p[i * 4 + 1], p[i * 4 + 2], p[i * 4 + 3]],
             )
         };
-        let spike = |i: usize| Uniform::new(SPIKE_NAMES[i], visual.spikes[i]);
+        let drop = |i: usize, half: usize| {
+            let d = &visual.drops[i];
+            Uniform::new(
+                DROP_NAMES[i][half],
+                [
+                    d[half * 4],
+                    d[half * 4 + 1],
+                    d[half * 4 + 2],
+                    d[half * 4 + 3],
+                ],
+            )
+        };
 
         self.inner.update(
             size,
@@ -182,14 +202,26 @@ impl LevelMeterRenderElement {
                 profile(3),
                 profile(4),
                 profile(5),
-                spike(0),
-                spike(1),
-                spike(2),
-                spike(3),
-                spike(4),
-                spike(5),
-                spike(6),
-                spike(7),
+                drop(0, 0),
+                drop(0, 1),
+                drop(1, 0),
+                drop(1, 1),
+                drop(2, 0),
+                drop(2, 1),
+                drop(3, 0),
+                drop(3, 1),
+                drop(4, 0),
+                drop(4, 1),
+                drop(5, 0),
+                drop(5, 1),
+                drop(6, 0),
+                drop(6, 1),
+                drop(7, 0),
+                drop(7, 1),
+                drop(8, 0),
+                drop(8, 1),
+                drop(9, 0),
+                drop(9, 1),
             ]),
             HashMap::new(),
         );

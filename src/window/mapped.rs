@@ -97,8 +97,8 @@ pub struct Mapped {
     /// Glow width profile along the outline set through IPC, shown by the level meter.
     border_level_profile: Vec<f32>,
 
-    /// Ink spikes set through IPC, shown by the level meter.
-    border_level_spikes: Vec<niri_ipc::BorderSpike>,
+    /// Ink drops set through IPC, shown by the level meter.
+    border_level_drops: Vec<niri_ipc::BorderDrop>,
 
     /// Whether this window has the keyboard focus.
     is_focused: bool,
@@ -301,7 +301,7 @@ impl Mapped {
             border_level: 0.,
             border_level_peak: 0.,
             border_level_profile: Vec::new(),
-            border_level_spikes: Vec::new(),
+            border_level_drops: Vec::new(),
             is_focused: false,
             is_active_in_column: true,
             is_floating: false,
@@ -635,20 +635,20 @@ impl Mapped {
         level: f32,
         peak: f32,
         profile: &[f32],
-        spikes: &[niri_ipc::BorderSpike],
+        drops: &[niri_ipc::BorderDrop],
     ) -> bool {
         let level = level.clamp(0., 1.);
         let peak = peak.clamp(0., 1.);
         let changed = self.border_level != level
             || self.border_level_peak != peak
             || self.border_level_profile != profile
-            || self.border_level_spikes != spikes;
+            || self.border_level_drops != drops;
         self.border_level = level;
         self.border_level_peak = peak;
         self.border_level_profile.clear();
         self.border_level_profile.extend_from_slice(profile);
-        self.border_level_spikes.clear();
-        self.border_level_spikes.extend_from_slice(spikes);
+        self.border_level_drops.clear();
+        self.border_level_drops.extend_from_slice(drops);
         changed
     }
 }
@@ -1030,8 +1030,8 @@ impl LayoutElement for Mapped {
         &self.border_level_profile
     }
 
-    fn border_level_spikes(&self) -> &[niri_ipc::BorderSpike] {
-        &self.border_level_spikes
+    fn border_level_drops(&self) -> &[niri_ipc::BorderSpike] {
+        &self.border_level_drops
     }
 
     fn set_activated(&mut self, active: bool) {

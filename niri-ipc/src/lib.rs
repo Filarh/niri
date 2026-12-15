@@ -939,7 +939,7 @@ pub enum Action {
     /// audio level.
     ///
     /// With the default "glow" style, the meter is a glow around the window whose width varies
-    /// along the outline following `profile`, with ink `spikes` bursting out of it. With the "arc"
+    /// along the outline following `profile`, with ink `drops` flying off it. With the "arc"
     /// style, the lit part grows from the bottom center along both sides in proportion to the
     /// level, and the optional peak shows a small peak-hold mark.
     ///
@@ -972,10 +972,10 @@ pub enum Action {
         #[serde(default)]
         profile: Vec<f64>,
 
-        /// Ink spikes bursting out of the window outline.
+        /// Ink drops flying off the window outline.
         #[cfg_attr(feature = "clap", arg(skip))]
         #[serde(default)]
-        spikes: Vec<BorderSpike>,
+        drops: Vec<BorderDrop>,
     },
     /// Reload the config file.
     ///
@@ -990,20 +990,29 @@ pub enum Action {
     },
 }
 
-/// An ink spike bursting out of a window's level meter.
+/// An ink drop pinching off a window's level meter and flying away.
+///
+/// While `neck` is above 0, a neck of ink joins the drop to the outline at `base`, thinner the
+/// lower `neck` is; at 0 the drop has snapped off and flies on its own.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct BorderSpike {
-    /// Position along the window outline between 0 and 1, starting at the bottom center and
-    /// going clockwise: 0.25 is the middle of the left side, 0.5 the top center and 0.75 the
-    /// middle of the right side.
+pub struct BorderDrop {
+    /// Position of the drop along the window outline between 0 and 1, starting at the bottom
+    /// center and going clockwise: 0.25 is the middle of the left side, 0.5 the top center and
+    /// 0.75 the middle of the right side.
     pub position: f64,
-    /// How far the spike reaches out from the window, in logical pixels.
-    pub length: f64,
-    /// Width of the spike at its base, in logical pixels.
-    pub width: f64,
+    /// How far out from the window the drop is, in logical pixels.
+    pub distance: f64,
+    /// Radius of the drop, in logical pixels.
+    pub size: f64,
     /// Opacity between 0 and 1.
     pub alpha: f64,
+    /// Position along the outline where the drop broke off, like `position`.
+    #[serde(default)]
+    pub base: f64,
+    /// Thickness of the neck joining the drop to the outline, between 0 (snapped off) and 1.
+    #[serde(default)]
+    pub neck: f64,
 }
 
 /// Change in window or column size.
