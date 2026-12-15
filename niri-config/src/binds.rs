@@ -372,6 +372,7 @@ pub enum Action {
     SetWindowBorderLevel {
         id: Option<u64>,
         level: f64,
+        peak: Option<f64>,
     },
     #[knuffel(skip)]
     LoadConfigFile(#[knuffel(argument)] Option<String>),
@@ -705,8 +706,8 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ToggleWindowUrgent { id } => Self::ToggleWindowUrgent(id),
             niri_ipc::Action::SetWindowUrgent { id } => Self::SetWindowUrgent(id),
             niri_ipc::Action::UnsetWindowUrgent { id } => Self::UnsetWindowUrgent(id),
-            niri_ipc::Action::SetWindowBorderLevel { id, level } => {
-                Self::SetWindowBorderLevel { id, level }
+            niri_ipc::Action::SetWindowBorderLevel { id, level, peak } => {
+                Self::SetWindowBorderLevel { id, level, peak }
             }
             niri_ipc::Action::LoadConfigFile { path } => Self::LoadConfigFile(path),
         }

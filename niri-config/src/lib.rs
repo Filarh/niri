@@ -1427,6 +1427,28 @@ mod tests {
                         },
                     ),
                 },
+                level_meter: LevelMeter {
+                    off: false,
+                    width: 4.0,
+                    low_color: Color {
+                        r: 1.0,
+                        g: 0.7019608,
+                        b: 0.7058824,
+                        a: 1.0,
+                    },
+                    high_color: Color {
+                        r: 0.9490196,
+                        g: 0.75686276,
+                        b: 0.30588236,
+                        a: 1.0,
+                    },
+                    peak_color: Color {
+                        r: 0.8784314,
+                        g: 0.1882353,
+                        b: 0.2901961,
+                        a: 1.0,
+                    },
+                },
                 preset_column_widths: [
                     Proportion(
                         0.25,

@@ -12,6 +12,7 @@ use crate::render_helpers::blur::BlurProgram;
 
 pub struct Shaders {
     pub border: Option<ShaderProgram>,
+    pub level_meter: Option<ShaderProgram>,
     pub shadow: Option<ShaderProgram>,
     pub clipped_surface: Option<GlesTexProgram>,
     pub postprocess_and_clip: Option<GlesTexProgram>,
@@ -26,6 +27,7 @@ pub struct Shaders {
 #[derive(Debug, Clone, Copy)]
 pub enum ProgramType {
     Border,
+    LevelMeter,
     Shadow,
     Resize,
     Close,
@@ -59,6 +61,27 @@ impl Shaders {
         )
         .map_err(|err| {
             warn!("error compiling border shader: {err:?}");
+        })
+        .ok();
+
+        let level_meter = ShaderProgram::compile(
+            renderer,
+            include_str!("level_meter.frag"),
+            &[
+                UniformName::new("input_to_geo", UniformType::Matrix3x3),
+                UniformName::new("win_size", UniformType::_2f),
+                UniformName::new("win_radius", UniformType::_4f),
+                UniformName::new("width", UniformType::_1f),
+                UniformName::new("level", UniformType::_1f),
+                UniformName::new("peak", UniformType::_1f),
+                UniformName::new("color_low", UniformType::_4f),
+                UniformName::new("color_high", UniformType::_4f),
+                UniformName::new("color_peak", UniformType::_4f),
+            ],
+            &[],
+        )
+        .map_err(|err| {
+            warn!("error compiling level meter shader: {err:?}");
         })
         .ok();
 
@@ -150,6 +173,7 @@ impl Shaders {
 
         Self {
             border,
+            level_meter,
             shadow,
             clipped_surface,
             postprocess_and_clip,
@@ -199,6 +223,7 @@ impl Shaders {
     pub fn program(&self, program: ProgramType) -> Option<ShaderProgram> {
         match program {
             ProgramType::Border => self.border.clone(),
+            ProgramType::LevelMeter => self.level_meter.clone(),
             ProgramType::Shadow => self.shadow.clone(),
             ProgramType::Resize => self
                 .custom_resize

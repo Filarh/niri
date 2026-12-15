@@ -2297,12 +2297,13 @@ impl State {
                 }
                 self.niri.queue_redraw_all();
             }
-            Action::SetWindowBorderLevel { id, level } => {
+            Action::SetWindowBorderLevel { id, level, peak } => {
                 let id = id.or_else(|| self.niri.layout.focus().map(|mapped| mapped.id().get()));
                 if let Some(id) = id {
+                    let peak = peak.unwrap_or(0.) as f32;
                     let mut redraw_output = None;
                     self.niri.layout.with_windows_mut(|mapped, output| {
-                        if mapped.id().get() == id && mapped.set_border_level(level as f32) {
+                        if mapped.id().get() == id && mapped.set_border_level(level as f32, peak) {
                             redraw_output = output.cloned();
                         }
                     });

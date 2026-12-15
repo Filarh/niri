@@ -633,6 +633,59 @@ pub struct InsertHintPart {
     pub gradient: Option<Gradient>,
 }
 
+/// Level meter drawn around windows with a level set through IPC.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LevelMeter {
+    pub off: bool,
+    pub width: f64,
+    /// Color at the bottom of the scale.
+    pub low_color: Color,
+    /// Color in the upper middle of the scale.
+    pub high_color: Color,
+    /// Color at the top of the scale and of the peak-hold mark.
+    pub peak_color: Color,
+}
+
+impl Default for LevelMeter {
+    fn default() -> Self {
+        Self {
+            off: false,
+            width: 4.,
+            low_color: Color::from_rgba8_unpremul(0xff, 0xb3, 0xb4, 255),
+            high_color: Color::from_rgba8_unpremul(0xf2, 0xc1, 0x4e, 255),
+            peak_color: Color::from_rgba8_unpremul(0xe0, 0x30, 0x4a, 255),
+        }
+    }
+}
+
+impl MergeWith<LevelMeterPart> for LevelMeter {
+    fn merge_with(&mut self, part: &LevelMeterPart) {
+        self.off |= part.off;
+        if part.on {
+            self.off = false;
+        }
+
+        merge!((self, part), width);
+        merge_clone!((self, part), low_color, high_color, peak_color);
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct LevelMeterPart {
+    #[knuffel(child)]
+    pub off: bool,
+    #[knuffel(child)]
+    pub on: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub width: Option<FloatOrInt<0, 65535>>,
+    #[knuffel(child)]
+    pub low_color: Option<Color>,
+    #[knuffel(child)]
+    pub high_color: Option<Color>,
+    #[knuffel(child)]
+    pub peak_color: Option<Color>,
+}
+
 #[derive(knuffel::DecodeScalar, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockOutFrom {
     Screencast,
@@ -1294,6 +1347,39 @@ mod tests {
         )
         "
         );
+    }
+
+    #[test]
+    fn parse_and_merge_level_meter() {
+        let config = Config::parse_mem(
+            r##"
+            layout {
+                level-meter {
+                    width 6
+                    peak-color "#ff0000"
+                }
+            }
+            "##,
+        )
+        .unwrap();
+
+        let meter = config.layout.level_meter;
+        assert!(!meter.off);
+        assert_eq!(meter.width, 6.);
+        assert_eq!(meter.peak_color, Color::from_rgba8_unpremul(255, 0, 0, 255));
+        assert_eq!(meter.low_color, LevelMeter::default().low_color);
+
+        let mut meter = LevelMeter::default();
+        meter.merge_with(&LevelMeterPart {
+            off: true,
+            ..Default::default()
+        });
+        assert!(meter.off);
+        meter.merge_with(&LevelMeterPart {
+            on: true,
+            ..Default::default()
+        });
+        assert!(!meter.off);
     }
 
     #[test]

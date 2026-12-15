@@ -934,9 +934,11 @@ pub enum Action {
     },
     /// Set the border level of a window.
     ///
-    /// The level makes the window's border and focus ring blend towards their `level-color` (or
-    /// `level-gradient`): 0 shows the regular colors, 1 shows the level colors. This can be used
-    /// to visualize a changing per-window value, such as the window's audio level.
+    /// A window with a level above 0 shows a level meter around it, like a VU meter (see the
+    /// `level-meter` layout option): the lit part grows from the bottom center along both sides
+    /// in proportion to the level, and reaches the top center at 1. The optional peak shows a
+    /// small peak-hold mark. This can be used to visualize a changing per-window value, such as
+    /// the window's audio level.
     ///
     /// The level is not persisted: it starts at 0 for new windows and goes away when the window
     /// closes. Set it back to 0 to remove it.
@@ -953,6 +955,10 @@ pub enum Action {
 
         /// Level between 0 and 1.
         level: f64,
+
+        /// Peak-hold level between 0 and 1, shown as a mark when above the level.
+        #[cfg_attr(feature = "clap", arg(long))]
+        peak: Option<f64>,
     },
     /// Reload the config file.
     ///

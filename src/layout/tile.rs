@@ -9,6 +9,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
+use super::level_meter::LevelMeter;
 use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
 use super::shadow::Shadow;
 use super::{
@@ -22,6 +23,7 @@ use crate::render_helpers::background_effect::BackgroundEffectElement;
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::{ClippedSurfaceRenderElement, RoundedCornerDamage};
 use crate::render_helpers::damage::ExtraDamage;
+use crate::render_helpers::level_meter::LevelMeterRenderElement;
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::resize::ResizeRenderElement;
@@ -49,6 +51,9 @@ pub struct Tile<W: LayoutElement> {
 
     /// The shadow around the window.
     shadow: Shadow,
+
+    /// The level meter around the window.
+    level_meter: LevelMeter,
 
     /// This tile's current sizing mode.
     ///
@@ -124,6 +129,7 @@ niri_render_elements! {
     TileRenderElement<R> => {
         LayoutElement = LayoutElementRenderElement<R>,
         FocusRing = FocusRingRenderElement,
+        LevelMeter = LevelMeterRenderElement,
         SolidColor = SolidColorRenderElement,
         Opening = OpeningWindowRenderElement,
         Resize = ResizeRenderElement,
@@ -193,6 +199,7 @@ impl<W: LayoutElement> Tile<W> {
             border: FocusRing::new(border_config.into()),
             focus_ring: FocusRing::new(focus_ring_config),
             shadow: Shadow::new(shadow_config),
+            level_meter: LevelMeter::new(options.layout.level_meter),
             sizing_mode,
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
             restore_to_floating: false,
@@ -252,6 +259,9 @@ impl<W: LayoutElement> Tile<W> {
         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
         self.shadow.update_config(shadow_config);
 
+        self.level_meter
+            .update_config(self.options.layout.level_meter);
+
         self.window.update_config(self.options.blur);
     }
 
@@ -259,6 +269,7 @@ impl<W: LayoutElement> Tile<W> {
         self.border.update_shaders();
         self.focus_ring.update_shaders();
         self.shadow.update_shaders();
+        self.level_meter.update_shaders();
     }
 
     pub fn update_window(&mut self) {
@@ -466,6 +477,10 @@ impl<W: LayoutElement> Tile<W> {
             .unwrap_or_else(|| !self.window.has_ssd());
         let border_width = self.visual_border_width().unwrap_or(0.);
 
+        // The level shows on the level meter, or, when it's off, tints the border and focus ring.
+        let level = self.window.border_level();
+        let tint_level = if self.level_meter.is_off() { level } else { 0. };
+
         // Do the inverse of tile_size() in order to handle the unfullscreen animation for windows
         // that were smaller than the fullscreen size, and therefore their animated_window_size() is
         // currently much smaller than the tile size.
@@ -495,7 +510,7 @@ impl<W: LayoutElement> Tile<W> {
             is_active,
             !draw_border_with_background,
             self.window.is_urgent(),
-            self.window.border_level(),
+            tint_level,
             Rectangle::new(
                 view_rect.loc - Point::from((border_width, border_width)),
                 view_rect.size,
@@ -520,6 +535,15 @@ impl<W: LayoutElement> Tile<W> {
             1. - expanded_progress as f32,
         );
 
+        self.level_meter.update_render_elements(
+            animated_tile_size,
+            level,
+            self.window.border_level_peak(),
+            radius,
+            self.scale,
+            1. - expanded_progress as f32,
+        );
+
         let draw_focus_ring_with_background = if self.border.is_off() {
             draw_border_with_background
         } else {
@@ -531,7 +555,7 @@ impl<W: LayoutElement> Tile<W> {
             is_active,
             !draw_focus_ring_with_background,
             self.window.is_urgent(),
-            self.window.border_level(),
+            tint_level,
             view_rect,
             radius,
             self.scale,
@@ -1287,6 +1311,13 @@ impl<W: LayoutElement> Tile<W> {
                 location + Point::from((width, width)),
                 &mut |elem| push(elem.into()),
             );
+        }
+
+        // The level meter goes above the focus ring, so that its lit part covers it, and is hidden
+        // when maximized/fullscreened like the focus ring.
+        if expanded_progress < 1. {
+            self.level_meter
+                .render(ctx.renderer, location, &mut |elem| push(elem.into()));
         }
 
         // Hide the focus ring when maximized/fullscreened. It's not normally visible anyway due to
