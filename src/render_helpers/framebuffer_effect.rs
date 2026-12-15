@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
 use glam::{Mat3, Vec2};
 use niri_config::CornerRadius;
@@ -54,6 +55,12 @@ struct Inner {
     blur: Option<Blur>,
     oil: Option<Oil>,
     intermediate: Option<GlesTexture>,
+    /// Whether `intermediate` was last shown scaled to a different size, e.g. while the overview
+    /// zooms.
+    intermediate_scaled: bool,
+    /// The previous result fading out after a recompute replaced a scaled one, and when the fade
+    /// started, so that the switch to the fresh result isn't a visible jump.
+    fading_out: Option<(GlesTexture, Instant)>,
     /// Reusable storage for subregion-filtered damage rects.
     subregion_damage: Vec<Rectangle<i32, Physical>>,
 }
@@ -244,10 +251,17 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                     if throttle.catch_up {
                         throttle.throttle.skipped(next);
                     }
+                    if inner.intermediate.as_ref().is_some_and(|t| t.size() != size) {
+                        inner.intermediate_scaled = true;
+                    }
                     return Ok(());
                 }
             }
-            inner.intermediate = None;
+            // Crossfade from a result that was shown scaled into the fresh one.
+            let previous = inner.intermediate.take();
+            if std::mem::take(&mut inner.intermediate_scaled) && self.oil_options.is_some() {
+                inner.fading_out = previous.map(|t| (t, Instant::now()));
+            }
 
             // Recreate framebuffer if needed.
             if inner
@@ -400,8 +414,15 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
         let mut inner = inner.borrow_mut();
         let inner = &mut *inner;
 
-        let Some(texture) = &inner.intermediate else {
+        let Some(texture) = inner.intermediate.clone() else {
             return Ok(());
+        };
+        let fading_out = match inner.fading_out.take() {
+            Some((t, start)) if start.elapsed() < CROSSFADE => {
+                inner.fading_out = Some((t.clone(), start));
+                Some((t, start))
+            }
+            _ => None,
         };
 
         // Clamp the same way as in capture_framebuffer().
@@ -442,7 +463,8 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
         if filtered.is_empty() {
             return Ok(());
         }
-        let damage = &filtered[..];
+        let damage = filtered.clone();
+        drop(inner);
 
         // Adjust src proportionally to the dst clamping.
         let src_loc = src.loc.to_logical(1., Transform::Normal, &src.size);
@@ -453,6 +475,33 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
         );
 
         let alpha = self.appearance.map_or(1., |a| a.alpha);
+        self.draw_texture(frame, &texture, crop, clamped_dst, &damage, alpha)?;
+
+        if let Some((previous, start)) = fading_out {
+            let t = (start.elapsed().as_secs_f32() / CROSSFADE.as_secs_f32()).min(1.);
+            let fade = 1. - t * t * (3. - 2. * t);
+            self.draw_texture(frame, &previous, crop, clamped_dst, &damage, alpha * fade)?;
+        }
+
+        Ok(())
+    }
+}
+
+/// Duration of the crossfade from a scaled result into a recomputed one. Owners of effects that
+/// get reused scaled should keep damaging them for a while after they stop, so that the crossfade
+/// gets drawn.
+pub const CROSSFADE: Duration = Duration::from_millis(150);
+
+impl FramebufferEffectElement {
+    fn draw_texture(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        texture: &GlesTexture,
+        crop: Rectangle<f64, Logical>,
+        clamped_dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        alpha: f32,
+    ) -> Result<(), GlesError> {
         let reveal = self.appearance.map_or(1., |a| a.reveal);
 
         if let Some(mask) = &self.mask {
@@ -583,6 +632,8 @@ impl Inner {
             blur: Blur::new(renderer),
             oil: Oil::new(renderer),
             intermediate: None,
+            intermediate_scaled: false,
+            fading_out: None,
             subregion_damage: Vec::new(),
         }
     }

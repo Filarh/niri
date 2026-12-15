@@ -5,7 +5,8 @@
 //! 1. Downsample the source by `downsample` (skipped when it's 1).
 //! 2. Compute the structure tensor.
 //! 3. Smooth the structure tensor and derive the local orientation and anisotropy.
-//! 4. Run the anisotropic Kuwahara filter.
+//! 4. Run the anisotropic Kuwahara filter, then, for strokes longer than the default, smooth its
+//!    result along the flow (line integral convolution).
 //! 5. At full resolution, upsample the result with an edge-preserving best-match step and add the
 //!    brush texture.
 //!
@@ -31,6 +32,9 @@ use crate::render_helpers::shaders::Shaders;
 const MAX_RADIUS_TEXELS: f32 = 8.;
 /// Size of the brush noise texture, matches `oil_noise.frag` and `oil_brush.frag`.
 const NOISE_SIZE: i32 = 256;
+/// Maximum streamline half-length in reduced-resolution texels, matches `MAX_STEPS` in
+/// `oil_flow.frag`.
+const FLOW_MAX_STEPS: f32 = 16.;
 /// Maximum downsampling factor.
 const MAX_DOWNSAMPLE: u8 = 4;
 
@@ -167,6 +171,8 @@ struct OilTextures {
     tfm: GlesTexture,
     /// Kuwahara result.
     filtered: GlesTexture,
+    /// Kuwahara result smoothed along the flow, for longer strokes.
+    flowed: GlesTexture,
     /// Random lattice values for the brush texture.
     noise: GlesTexture,
     /// Whether `noise` has been rendered.
@@ -224,6 +230,7 @@ struct OilProgramInner {
     tensor: OilProgramInternal,
     tfm: OilProgramInternal,
     kuwahara: OilProgramInternal,
+    flow: OilProgramInternal,
     brush: OilProgramInternal,
     noise: OilProgramInternal,
 }
@@ -284,6 +291,8 @@ impl OilProgram {
                     .context("error compiling oil_tfm shader")?;
                 let kuwahara = compile_program(gl, include_str!("shaders/oil_kuwahara.frag"))
                     .context("error compiling oil_kuwahara shader")?;
+                let flow = compile_program(gl, include_str!("shaders/oil_flow.frag"))
+                    .context("error compiling oil_flow shader")?;
                 let brush = compile_program(gl, include_str!("shaders/oil_brush.frag"))
                     .context("error compiling oil_brush shader")?;
                 let noise = compile_program(gl, include_str!("shaders/oil_noise.frag"))
@@ -293,6 +302,7 @@ impl OilProgram {
                     tensor,
                     tfm,
                     kuwahara,
+                    flow,
                     brush,
                     noise,
                 })))
@@ -306,6 +316,7 @@ impl OilProgram {
             gl.DeleteProgram(self.0.tensor.program);
             gl.DeleteProgram(self.0.tfm.program);
             gl.DeleteProgram(self.0.kuwahara.program);
+            gl.DeleteProgram(self.0.flow.program);
             gl.DeleteProgram(self.0.brush.program);
             gl.DeleteProgram(self.0.noise.program);
         })
@@ -365,6 +376,7 @@ impl Oil {
                 tensor: create(small)?,
                 tfm: create(small)?,
                 filtered: create(small)?,
+                flowed: create(small)?,
                 noise: create(Size::new(NOISE_SIZE, NOISE_SIZE))?,
                 noise_ready: false,
             });
@@ -471,6 +483,22 @@ impl Oil {
             let srcs = [(small_src, CLAMP), (&textures.tfm, CLAMP)];
             draw(gl, p, &srcs, &textures.filtered);
 
+            // 4b. Longer strokes: smooth along the flow, over a streamline as long as the extra
+            // stroke length.
+            let flow_radius = (radius * (stroke - 1.) * 2.).min(FLOW_MAX_STEPS);
+            let filtered = if flow_radius >= 1. {
+                let p = &program.flow;
+                gl.UseProgram(p.program);
+                gl.Uniform1i(p.uniform_tfm, 1);
+                gl.Uniform2f(p.uniform_texel, texel[0], texel[1]);
+                gl.Uniform1f(p.uniform_radius, flow_radius);
+                let srcs = [(&textures.filtered, CLAMP), (&textures.tfm, CLAMP)];
+                draw(gl, p, &srcs, &textures.flowed);
+                &textures.flowed
+            } else {
+                &textures.filtered
+            };
+
             // 5. Upsample and brush texture, at full resolution.
             let p = &program.brush;
             gl.UseProgram(p.program);
@@ -490,7 +518,7 @@ impl Oil {
             gl.Uniform1f(p.uniform_levels, levels);
             let srcs = [
                 (source, CLAMP),
-                (&textures.filtered, CLAMP),
+                (filtered, CLAMP),
                 (&textures.tfm, CLAMP),
                 (small_src, CLAMP),
                 (&textures.noise, ffi::REPEAT),

@@ -31,6 +31,10 @@ pub struct MappedLayer {
     /// Up-to-date rules.
     rules: ResolvedLayerRules,
 
+    /// Minimum oil strength while revealed over a fullscreen window, where text below the surface
+    /// would otherwise turn into ghostly glyphs.
+    min_oil_strength: std::cell::Cell<Option<f64>>,
+
     /// Whether to recompute layer rules on the next commit.
     ///
     /// Set in the pre-commit hook when the layer changes; consumed in the commit handler.
@@ -86,6 +90,7 @@ impl MappedLayer {
             surface,
             pre_commit_hook,
             rules,
+            min_oil_strength: std::cell::Cell::new(None),
             recompute_rules_on_commit: false,
             block_out_buffer: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
             view_size,
@@ -137,6 +142,11 @@ impl MappedLayer {
 
     pub fn surface(&self) -> &LayerSurface {
         &self.surface
+    }
+
+    /// Sets the minimum oil strength for when the surface is revealed over a fullscreen window.
+    pub fn set_min_oil_strength(&self, min: Option<f64>) {
+        self.min_oil_strength.set(min);
     }
 
     pub fn rules(&self) -> &ResolvedLayerRules {
@@ -242,6 +252,10 @@ impl MappedLayer {
         let surface_off = Point::new(0., 0.); // No geometry on layer surfaces.
         let surface_anim_scale = Scale::from(1.);
         let radius = self.rules.geometry_corner_radius.unwrap_or_default();
+        let mut effect = self.rules.background_effect;
+        if let Some(min) = self.min_oil_strength.get() {
+            effect.oil_strength = Some(effect.oil_strength.unwrap_or(1.).max(min));
+        }
         background_effect::render_for_tile(
             ctx.as_gles(),
             ns,
@@ -254,7 +268,7 @@ impl MappedLayer {
             self.blur_config,
             self.oil_config,
             radius,
-            self.rules.background_effect,
+            effect,
             should_block_out,
             xray_pos,
             None,

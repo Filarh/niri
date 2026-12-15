@@ -4672,6 +4672,17 @@ impl Niri {
                 push(ws.render_background().into());
             }
         } else {
+            // A top layer revealed over a fullscreen window sits over arbitrary contents like
+            // text; paint it with longer strokes so that the text doesn't show through as ghosts.
+            let min_strength = mon
+                .has_fullscreen_above_top_layer()
+                .then_some(self.config.borrow().fullscreen_reveal.top_layer_oil_strength);
+            for surface in layer_map.layers_on(Layer::Top) {
+                if let Some(mapped) = self.mapped_layer_surfaces.get(surface) {
+                    mapped.set_min_oil_strength(min_strength);
+                }
+            }
+
             push_popups_from_layer!(Layer::Top);
             push_normal_from_layer!(Layer::Top);
 

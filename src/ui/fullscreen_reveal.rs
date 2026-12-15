@@ -35,6 +35,8 @@ const PADDING_X: i32 = 16;
 const PADDING_Y: i32 = 8;
 /// Gap between the pill and the top edge or the revealed top layer.
 const MARGIN: f64 = 8.;
+/// Distance the pill slides down as it appears.
+const SLIDE: f64 = 12.;
 
 /// A button in the controls pill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,9 +269,10 @@ impl FullscreenReveal {
             return;
         };
 
-        // Slide down from above the top edge.
+        // Slide down a little while fading in, starting below the revealed top layer so as not to
+        // pass through it.
         let target_y = self.top_inset + MARGIN;
-        let y = target_y - (target_y + size.h) * (1. - value);
+        let y = target_y - SLIDE * (1. - value);
         let x = (output_size.w - size.w) / 2.;
         let location = Point::from((x, y))
             .to_physical_precise_round(scale)

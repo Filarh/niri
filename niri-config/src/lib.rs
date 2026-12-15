@@ -1704,6 +1704,7 @@ mod tests {
                 hide_delay_ms: 1000,
                 controls: true,
                 reveal_top_layer: true,
+                top_layer_oil_strength: 2.0,
                 oil: true,
                 exit_label: "Exit fullscreen",
                 close_label: "Close",
