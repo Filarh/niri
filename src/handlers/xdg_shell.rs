@@ -900,7 +900,12 @@ impl XdgShellHandler for State {
     }
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {
-        self.start_layer_close_animation(surface.wl_surface());
+        // The pop-up isn't tracked anymore, so pass its position explicitly.
+        if let Some(parent) = surface.get_parent_surface() {
+            let offset = surface.with_pending_state(|state| state.geometry.loc);
+            let geo_loc = PopupKind::Xdg(surface.clone()).geometry().loc;
+            self.start_layer_popup_close_animation(surface.wl_surface(), &parent, offset, geo_loc);
+        }
 
         if let Some(output) = self.output_for_popup(&PopupKind::Xdg(surface)) {
             self.niri.queue_redraw(&output.clone());
