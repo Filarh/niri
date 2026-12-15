@@ -57,6 +57,7 @@ pub struct Options {
     pub xray: bool,
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
+    pub oil_tint: Option<[f32; 4]>,
 }
 
 impl Options {
@@ -270,6 +271,7 @@ impl BackgroundEffect {
             xray: effect.xray == Some(true),
             noise: effect.noise,
             saturation: effect.saturation,
+            oil_tint: effect.oil_tint,
         };
 
         // If we have some background effect but xray wasn't explicitly set, default it to true
@@ -464,7 +466,8 @@ impl BackgroundEffect {
                 oil_throttle,
                 appearance,
             );
-            push(elem.into());
+            let tint = self.options.oil_tint.filter(|_| oil).unwrap_or_default();
+            push(elem.with_tint(tint).into());
         }
     }
 }
