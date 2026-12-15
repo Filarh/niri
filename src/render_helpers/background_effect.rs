@@ -60,6 +60,9 @@ impl Options {
     }
 }
 
+/// Surfaces thinner than this (in logical pixels) get the oil effect at full resolution.
+const THIN_SURFACE: f64 = 64.;
+
 /// Alpha mask for a background effect: the effect only shows where the surface itself is not
 /// fully transparent.
 #[derive(Debug, Clone)]
@@ -285,7 +288,16 @@ impl BackgroundEffect {
             return;
         }
         let blur = self.options.blur && !self.blur_config.off && !oil;
-        let oil_options = oil.then_some(OilOptions::from(self.oil_config));
+        let oil_options = oil.then(|| {
+            let mut options = OilOptions::from(self.oil_config);
+            // Thin surfaces like bars are cheap to filter at full resolution, and downsampling
+            // shows there as stair-stepped patch edges.
+            let size = params.geometry.size;
+            if size.w.min(size.h) < THIN_SURFACE {
+                options.downsample = 1;
+            }
+            options
+        });
         let blur_options = blur.then_some(BlurOptions::from(self.blur_config));
         let filter = if oil {
             EffectFilter::Oil
