@@ -172,6 +172,7 @@ impl Shaders {
                     UniformName::new("bg_color", UniformType::_4f),
                     UniformName::new("niri_mask", UniformType::_1i),
                     UniformName::new("geo_to_mask", UniformType::Matrix3x3),
+                    UniformName::new("mask_threshold", UniformType::_1f),
                 ],
             )
             .map_err(|err| {

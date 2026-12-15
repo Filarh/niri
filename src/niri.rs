@@ -4616,6 +4616,12 @@ impl Niri {
 
             // Render.
             res = backend.render(self, output, target_presentation_time);
+
+            // Keep redrawing while a rate-limited oil effect catches up with its contents.
+            if crate::render_helpers::oil::take_redraw_request() {
+                let state = self.output_state.get_mut(output).unwrap();
+                state.unfinished_animations_remain = true;
+            }
         }
 
         let is_locked = self.is_locked();

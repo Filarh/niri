@@ -70,6 +70,8 @@ oil {
     downsample 2
     brush 1.0
     // levels 10
+    max-fps 15
+    mask-threshold 0.1
     noise 0
     saturation 1.1
 }
@@ -437,6 +439,8 @@ oil {
     downsample 2
     brush 1.0
     // levels 10
+    max-fps 15
+    mask-threshold 0.1
     noise 0
     saturation 1.1
 }
@@ -500,6 +504,33 @@ By default, colors are not quantized; values around `8` to `12` give a painterly
 ```kdl
 oil {
     levels 10
+}
+```
+
+#### `max-fps`
+
+The maximum rate at which the oil painting follows the contents behind a surface, when they change continuously (for example, a video or a window being dragged behind a panel).
+In between, the previous painting is reused, and once the contents stop changing, the painting catches up with them.
+A painting doesn't need to follow at the full frame rate, and this makes the effect much cheaper.
+Set to `0` to recompute on every frame.
+
+This only applies to non-xray oil paint; with xray, the painted background is computed once and reused anyway.
+
+```kdl
+oil {
+    max-fps 15
+}
+```
+
+#### `mask-threshold`
+
+The oil paint effect only shows where the surface itself is more opaque than this, from `0` to `1`.
+Fully transparent parts of a surface keep showing the untouched content behind it.
+Raise it if faint client-side shadows around a panel get painted.
+
+```kdl
+oil {
+    mask-threshold 0.1
 }
 ```
 

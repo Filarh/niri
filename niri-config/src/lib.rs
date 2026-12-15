@@ -1688,6 +1688,8 @@ mod tests {
                 downsample: 2,
                 brush: 1.0,
                 levels: 0,
+                max_fps: 15,
+                mask_threshold: 0.1,
                 noise: 0.0,
                 saturation: 1.1,
             },

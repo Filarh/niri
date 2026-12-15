@@ -12,8 +12,10 @@
 //! Passes 2 to 4 run at the reduced resolution, which is where most of the cost is. The last pass
 //! keeps the edges between paint patches crisp and the brush texture fine-grained.
 
+use std::cell::Cell;
 use std::cmp::max;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context as _};
 use smithay::backend::allocator::Fourcc;
@@ -31,6 +33,68 @@ const MAX_RADIUS_TEXELS: f32 = 8.;
 const NOISE_SIZE: i32 = 256;
 /// Maximum downsampling factor.
 const MAX_DOWNSAMPLE: u8 = 4;
+
+thread_local! {
+    /// Whether an oil effect skipped a recompute and needs another frame to catch up.
+    static REDRAW_REQUESTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Asks for another frame, so that a throttled oil effect can catch up with its contents.
+pub fn request_redraw() {
+    REDRAW_REQUESTED.set(true);
+}
+
+/// Returns and clears whether an oil effect asked for another frame.
+pub fn take_redraw_request() -> bool {
+    REDRAW_REQUESTED.replace(false)
+}
+
+/// Rate limiting of oil recomputation under continuous damage.
+///
+/// A painting doesn't need to follow the contents behind it at the full frame rate: in between
+/// recomputes, the previous result is reused, and once the contents stop changing, the effect
+/// catches up so that it settles on the exact result.
+#[derive(Debug, Default)]
+pub struct OilThrottle {
+    /// When the oil was last recomputed.
+    last: Cell<Option<Instant>>,
+    /// Whether a recompute was skipped since.
+    pending: Cell<bool>,
+}
+
+impl OilThrottle {
+    /// Whether enough time passed since the last recompute.
+    pub fn may_recompute(&self, max_fps: u8) -> bool {
+        if max_fps == 0 {
+            return true;
+        }
+        let interval = Duration::from_secs(1) / u32::from(max_fps);
+        self.last
+            .get()
+            .is_none_or(|last| last.elapsed() >= interval)
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.pending.get()
+    }
+
+    pub fn recomputed(&self) {
+        self.last.set(Some(Instant::now()));
+        self.pending.set(false);
+    }
+
+    pub fn skipped(&self) {
+        self.pending.set(true);
+        request_redraw();
+    }
+}
+
+/// Throttling decision for one frame.
+#[derive(Debug, Clone)]
+pub struct OilThrottleFrame {
+    pub throttle: Rc<OilThrottle>,
+    pub may_recompute: bool,
+}
 
 #[derive(Debug)]
 pub struct Oil {

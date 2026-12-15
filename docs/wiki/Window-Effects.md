@@ -89,8 +89,8 @@ The oil paint effect works in both xray and non-xray mode, and like blur, it ena
 With xray, the oil-painted wallpaper is computed once and reused, so it is nearly free.
 With `xray false`, the effect paints whatever is actually behind the surface, but it is recomputed whenever the contents underneath change, and only for the area covered by the surface.
 
-Unlike blur, the oil paint effect only shows where the surface itself is mostly opaque (roughly, more than half).
-This way, the fully transparent parts of a surface keep showing the untouched content behind it, for example a dock that hides by becoming transparent, a notification daemon with a large transparent surface, or the soft shadows around a panel or pop-up menu drawn by the client.
+Unlike blur, the oil paint effect only shows where the surface itself is not (nearly) fully transparent, see [`mask-threshold`](./Configuration:-Miscellaneous.md#mask-threshold).
+This way, the fully transparent parts of a surface keep showing the untouched content behind it, for example a dock that hides by becoming transparent, a notification daemon with a large transparent surface, or faint shadows around a panel or pop-up menu drawn by the client.
 Surfaces that set an explicit effect region through `ext-background-effect` get the effect in that region instead.
 
 When both `oil` and `blur` are enabled for a surface (for example, because the app requests blur through `ext-background-effect`), the oil paint effect is used instead of blur.
