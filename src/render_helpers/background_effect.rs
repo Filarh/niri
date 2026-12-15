@@ -47,8 +47,6 @@ pub struct BackgroundEffect {
     last_appearance: EffectAppearance,
 }
 
-
-
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Options {
     pub blur: bool,
