@@ -52,7 +52,7 @@ Global blur settings are configured in the [`blur {}` config section](./Configur
 
 <sup>Since: next release</sup>
 
-The oil paint effect repaints the background behind a window or layer surface as an oil painting, using an anisotropic Kuwahara filter.
+The oil paint effect repaints the background behind a window or layer surface as an oil painting, with curved brush strokes that follow the shapes in it.
 The filter flattens the background into patches of paint elongated along the direction of the edges, while keeping the edges themselves crisp, and adds a brush texture with bristle streaks that follow the strokes.
 
 Enable it with the `oil true` background effect rule:

@@ -66,10 +66,7 @@ blur {
 oil {
     // off
     radius 8
-    sharpness 12
-    downsample 2
     brush 1.0
-    // levels 10
     max-fps 15
     mask-threshold 0.1
     reveal-ms 300
@@ -469,7 +466,7 @@ fullscreen-reveal {
 
 <sup>Since: next release</sup>
 
-Configuration of the oil paint background effect, which repaints the background with an anisotropic Kuwahara filter.
+Configuration of the oil paint background effect, which repaints the background with curved brush strokes that follow the shapes in it.
 
 The filter is enabled with the `oil true` background effect [window](./Configuration:-Window-Rules.md#background-effect) or [layer](./Configuration:-Layer-Rules.md#background-effect) rule.
 See the [window effects page](./Window-Effects.md#oil-paint) for an overview.
@@ -479,10 +476,7 @@ See the [window effects page](./Window-Effects.md#oil-paint) for an overview.
 oil {
     // off
     radius 8
-    sharpness 12
-    downsample 2
     brush 1.0
-    // levels 10
     max-fps 15
     mask-threshold 0.1
     reveal-ms 300
@@ -503,54 +497,32 @@ oil {
 }
 ```
 
-#### `radius` and `downsample`
+#### `radius`
 
-`radius` is the radius of the filter kernel in pixels, which sets the size of the paint patches.
+Size of the brush strokes, in length and width; `8` is the normal size.
+To make only the length bigger, use `oil-strength` in the background effect rule.
 
-`downsample` trades detail for speed, from `1` to `4`.
-The filter runs on the background downsampled by this factor.
-The result is then upscaled with an edge-preserving step that keeps the edges between paint patches crisp, and the brush texture is added at full resolution.
-Downsampling by `2` makes the filter about four times cheaper.
-
-The GPU cost of the filter grows with the square of `radius / downsample`, which is capped at `8`.
+Smaller strokes are slightly more expensive, since more of them are needed.
 
 ```kdl
 oil {
     radius 8
-    downsample 2
 }
 ```
 
-#### `sharpness`
+#### `sharpness`, `downsample` and `levels`
 
-Controls how strongly the most uniform part of the kernel wins over the others.
-Higher values produce flatter patches with crisper edges, lower values give a softer look.
-
-```kdl
-oil {
-    sharpness 12
-}
-```
+Settings of an earlier version of the filter.
+They are still accepted, but have no effect.
 
 #### `brush`
 
-Strength of the brush texture: bristle streaks that follow the direction of the strokes, with a slight relief as if lit from the top left.
-Set to `0` to disable it.
+Strength of the relief of the paint, as if lit from the top left.
+Set to `0` for flat strokes.
 
 ```kdl
 oil {
     brush 1.0
-}
-```
-
-#### `levels`
-
-Quantizes the brightness of the colors to this many levels, so that smooth gradients turn into flat patches of paint (the hue is kept).
-By default, colors are not quantized; values around `8` to `12` give a painterly look.
-
-```kdl
-oil {
-    levels 10
 }
 ```
 
@@ -559,6 +531,7 @@ oil {
 The maximum rate at which the oil painting follows the contents behind a surface, when they change continuously (for example, a video or a window being dragged behind a panel).
 In between, the previous painting is reused, and once the contents stop changing, a single extra frame lets the painting catch up with them.
 A painting doesn't need to follow at the full frame rate, and this makes the effect much cheaper.
+Big surfaces follow at a lower rate than this, down to about 10 fps at one megapixel.
 Set to `0` to recompute on every frame.
 
 This only applies to non-xray oil paint; with xray, the painted background is computed once and reused anyway.

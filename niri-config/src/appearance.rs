@@ -1278,7 +1278,7 @@ pub struct BackgroundEffect {
     /// - `Some(true)`: always blur
     pub blur: Option<bool>,
 
-    /// Whether to repaint the background with the oil paint (Kuwahara) filter.
+    /// Whether to repaint the background with the oil paint effect.
     ///
     /// Takes precedence over blur when both are enabled.
     ///

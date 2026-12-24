@@ -175,7 +175,7 @@ impl FramebufferEffectElement {
             Uniform::new("noise", self.noise),
             Uniform::new("saturation", self.saturation),
             Uniform::new("bg_color", [0f32, 0., 0., 0.]),
-            Uniform::new("tint", self.tint),
+            Uniform::new("oil_tint", self.tint),
         ]
     }
 }
@@ -308,6 +308,9 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             let previous = inner.intermediate.take();
             if std::mem::take(&mut inner.intermediate_scaled) && self.oil_options.is_some() {
                 inner.fading_out = previous.map(|t| (t, Instant::now()));
+            } else {
+                // Let go of the previous result, so that its texture can be reused.
+                drop(previous);
             }
 
             // Recreate framebuffer if needed.
@@ -329,12 +332,11 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
 
             // Prepare oil textures. Oil takes precedence over blur.
             let mut oil = Option::zip(inner.oil.as_mut(), self.oil_options);
-            if let Some((o, options)) = &mut oil {
+            if let Some((o, _)) = &mut oil {
                 let renderer = guard.as_mut();
                 if let Err(err) = o.prepare_textures(
                     |fourcc, size| renderer.create_buffer(fourcc, size),
                     framebuffer,
-                    *options,
                 ) {
                     warn!("error preparing oil textures: {err:?}");
                     oil = None;

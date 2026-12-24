@@ -285,7 +285,7 @@ impl XrayElement {
             Uniform::new("noise", self.noise),
             Uniform::new("saturation", self.saturation),
             Uniform::new("bg_color", self.bg_color.components()),
-            Uniform::new("tint", [0f32, 0., 0., 0.]),
+            Uniform::new("oil_tint", [0f32, 0., 0., 0.]),
         ]
     }
 }

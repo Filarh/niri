@@ -379,7 +379,6 @@ impl EffectBuffer {
         oil.prepare_textures(
             |fourcc, size| renderer.create_buffer(fourcc, size),
             &offscreen.texture,
-            self.oil_options,
         )
         .context("error preparing oil textures")?;
 

@@ -3,10 +3,9 @@
 // Downsampling for the oil paint filter.
 //
 // The four bilinear taps sit a quarter of a destination pixel away from the center, so for a
-// downsampling factor of 2 (and 4) they cover exactly the source pixels under the destination
-// pixel. Out of the four taps, the lightest one is kept: this drops thin dark lines (outlines,
-// text) that a painter wouldn't render as individual strokes, and that the Kuwahara filter would
-// otherwise preserve.
+// downsampling factor of 4 they cover exactly the source pixels under the destination pixel. Out of the four taps, the lightest one is kept: this drops thin dark lines (outlines,
+// text) that a painter wouldn't render as individual strokes, and that would
+// otherwise give strokes a dirty color.
 
 precision highp float;
 

@@ -332,8 +332,8 @@ impl BackgroundEffect {
         let appearance = EffectAppearance { reveal, alpha: 1. };
         if appearance != self.last_appearance {
             self.last_appearance = appearance;
+            // This only changes how the painting is shown: redraw it without repainting.
             self.damage.damage_all();
-            self.nonxray.damage();
         }
         appearance
     }
@@ -358,13 +358,13 @@ impl BackgroundEffect {
         }
         params.fit_clip_radius();
 
-        // Oil takes precedence over blur. Surfaces smaller than the filter kernel can't hold a
+        // Oil takes precedence over blur. Surfaces smaller than a brush stroke can't hold a
         // meaningful painting (e.g. the sliver of a hidden dock), so they get no oil.
         let min_size = f64::from(self.oil_config.radius) * 2.;
-        let fits_kernel = params.geometry.size.w >= min_size && params.geometry.size.h >= min_size;
-        let oil = self.options.oil && !self.oil_config.off && fits_kernel;
+        let fits_stroke = params.geometry.size.w >= min_size && params.geometry.size.h >= min_size;
+        let oil = self.options.oil && !self.oil_config.off && fits_stroke;
         if self.options.oil
-            && !fits_kernel
+            && !fits_stroke
             && !self.options.blur
             && self.options.noise.is_none()
             && self.options.saturation.is_none()
@@ -379,11 +379,7 @@ impl BackgroundEffect {
         let blur = self.options.blur && !self.blur_config.off && !oil;
         let oil_options = oil.then(|| {
             let mut options = OilOptions::from(self.oil_config);
-            // Ramp the stroke length with the paint-in, so that a stronger surface (e.g. a side
-            // panel) doesn't switch strength abruptly as it appears or disappears.
-            let strength = self.options.oil_strength.unwrap_or(1.);
-            let reveal = f64::from(appearance.map_or(1., |a| a.reveal));
-            options.stroke = 1. + (strength - 1.) * reveal;
+            options.stroke = self.options.oil_strength.unwrap_or(1.);
             options
         });
         let blur_options = blur.then_some(BlurOptions::from(self.blur_config));
@@ -438,7 +434,10 @@ impl BackgroundEffect {
             // Rate-limit the oil recompute. Once allowed again, damage the effect if a recompute
             // was skipped, so that it catches up even if nothing else changes.
             let oil_throttle = (filter == EffectFilter::Oil).then(|| {
-                let next_recompute = self.oil_throttle.next_recompute(self.oil_config.max_fps);
+                let physical_area = area * params.scale * params.scale;
+                let next_recompute = self
+                    .oil_throttle
+                    .next_recompute(self.oil_config.max_fps, physical_area);
                 if self.oil_throttle.is_pending() {
                     match next_recompute {
                         None => self.nonxray.damage(),
@@ -453,6 +452,9 @@ impl BackgroundEffect {
                     catch_up: true,
                 }
             });
+
+            // In front of the effect, so that it redraws the effect without recapturing it.
+            push(damage.into());
 
             // Render non-xray effect.
             let elem = self.nonxray.render(

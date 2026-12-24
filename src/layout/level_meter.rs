@@ -64,7 +64,15 @@ impl LevelMeter {
         // How far out the meter draws.
         let reach = match self.config.style {
             LevelMeterStyle::Arc => width,
-            LevelMeterStyle::Glow => glow_width + ceil(self.config.splatter_distance),
+            // Only as far as the current glow and drops go: whatever the meter overlaps gets redrawn
+            // with it, including background effects of neighboring windows.
+            LevelMeterStyle::Glow => {
+                let max_reach = glow_width + ceil(self.config.splatter_distance);
+                f64::min(
+                    max_reach,
+                    ceil(glow_reach(glow_width, level, profile, drops)),
+                )
+            }
         };
         let radius = radius.fit_to(win_size.w as f32, win_size.h as f32);
 
@@ -154,6 +162,28 @@ impl LevelMeter {
     }
 }
 
+/// How far out from the window the glow and the ink drops are visible.
+fn glow_reach(glow_width: f64, level: f32, profile: &[f32], drops: &[BorderDrop]) -> f64 {
+    let max_profile = if profile.is_empty() {
+        level
+    } else {
+        profile.iter().copied().fold(0., f32::max)
+    };
+    // The shader's interpolation overshoots the values by up to an eighth.
+    let glow = glow_width * f64::from((max_profile * 1.125).clamp(0., 1.));
+
+    let drops = drops
+        .iter()
+        .take(DROPS_LEN)
+        .filter(|drop| drop.alpha > 0.)
+        // Drops bulge a bit where they join their neck.
+        .map(|drop| drop.distance + drop.size * 1.25)
+        .fold(0., f64::max);
+
+    // Leave room for anti-aliasing.
+    f64::max(glow, drops) + 1.
+}
+
 /// Resamples a profile of any length to the shader's fixed number of values, each for an equal
 /// stretch of the outline. An empty profile follows the level evenly.
 fn resample_profile(profile: &[f32], level: f32) -> [f32; PROFILE_LEN] {
@@ -194,4 +224,27 @@ fn pack_drops(drops: &[BorderDrop]) -> [[f32; 8]; DROPS_LEN] {
         .map(|v| v as f32);
     }
     rv
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reach_follows_what_is_drawn() {
+        assert_eq!(glow_reach(16., 0.5, &[], &[]), 10.);
+        assert_eq!(glow_reach(16., 0.5, &[0., 1.], &[]), 17.);
+
+        let mut drop = BorderDrop {
+            position: 0.,
+            distance: 30.,
+            size: 4.,
+            alpha: 1.,
+            base: 0.,
+            neck: 0.,
+        };
+        assert_eq!(glow_reach(16., 0.5, &[], &[drop]), 36.);
+        drop.alpha = 0.;
+        assert_eq!(glow_reach(16., 0.5, &[], &[drop]), 10.);
+    }
 }

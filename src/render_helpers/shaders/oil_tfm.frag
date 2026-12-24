@@ -5,7 +5,8 @@
 // Kyprianidis, Kang, Döllner: "Image and Video Abstraction by Anisotropic Kuwahara Filtering"
 // (Pacific Graphics 2009), section 3.
 //
-// Output: rg = tangent direction (minor eigenvector) encoded to [0, 1], b = anisotropy in [0, 1].
+// Output: rg = tangent direction (minor eigenvector) encoded to [0, 1], b = anisotropy in [0, 1],
+// a = amount of detail, from the magnitude of the gradients.
 
 precision highp float;
 
@@ -49,5 +50,5 @@ void main() {
     float trace = lambda1 + lambda2;
     float anisotropy = trace > 0.0 ? (lambda1 - lambda2) / trace : 0.0;
 
-    gl_FragColor = vec4(t * 0.5 + 0.5, anisotropy, 1.0);
+    gl_FragColor = vec4(t * 0.5 + 0.5, anisotropy, clamp(sqrt(trace) * 3.0, 0.0, 1.0));
 }

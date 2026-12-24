@@ -228,7 +228,10 @@ impl ClosingWindow {
             effect.damage();
         }
 
-        let next_recompute = oil.throttle.next_recompute(oil.max_fps);
+        let next_recompute = oil.throttle.next_recompute(
+            oil.max_fps,
+            self.geo_size.w * self.geo_size.h * scale.x * scale.x,
+        );
         if oil.throttle.is_pending() {
             match next_recompute {
                 None => effect.damage(),

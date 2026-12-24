@@ -310,7 +310,9 @@ impl FullscreenReveal {
                     catch_up: true,
                 }
             } else {
-                let next_recompute = self.oil_throttle.next_recompute(oil_config.max_fps);
+                let next_recompute = self
+                    .oil_throttle
+                    .next_recompute(oil_config.max_fps, size.w * size.h * scale * scale);
                 if self.oil_throttle.is_pending() {
                     match next_recompute {
                         None => effect.damage(),
