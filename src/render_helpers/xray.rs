@@ -276,7 +276,7 @@ impl Xray {
 }
 
 impl XrayElement {
-    fn compute_uniforms(&self) -> [Uniform<'static>; 7] {
+    fn compute_uniforms(&self) -> [Uniform<'static>; 8] {
         [
             Uniform::new("niri_scale", self.scale),
             Uniform::new("geo_size", <[f32; 2]>::from(self.clip_geo_size)),
@@ -285,6 +285,7 @@ impl XrayElement {
             Uniform::new("noise", self.noise),
             Uniform::new("saturation", self.saturation),
             Uniform::new("bg_color", self.bg_color.components()),
+            Uniform::new("tint", [0f32, 0., 0., 0.]),
         ]
     }
 }
@@ -363,7 +364,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
                 return Ok(());
             };
 
-            let [a, b, c, d, e, f, g] = self.compute_uniforms();
+            let [a, b, c, d, e, f, g, h] = self.compute_uniforms();
             let uniforms = [
                 a,
                 b,
@@ -372,6 +373,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
                 e,
                 f,
                 g,
+                h,
                 Uniform::new("niri_mask", 1i32),
                 mat3_uniform("geo_to_mask", mask.geo_to_mask),
                 Uniform::new("mask_threshold", mask.threshold),
@@ -396,7 +398,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
         }
 
         if let (Some(appearance), Some(program)) = (self.appearance, &self.program) {
-            let [a, b, c, d, e, f, g] = self.compute_uniforms();
+            let [a, b, c, d, e, f, g, h] = self.compute_uniforms();
             let uniforms = [
                 a,
                 b,
@@ -405,6 +407,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
                 e,
                 f,
                 g,
+                h,
                 Uniform::new("niri_reveal", appearance.reveal),
             ];
             return frame.render_texture_from_to(

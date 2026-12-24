@@ -53,6 +53,8 @@ pub struct FramebufferEffectElement {
     oil_throttle: Option<OilThrottleFrame>,
     /// If set, the effect is painted in along brush strokes and blended with this opacity.
     appearance: Option<EffectAppearance>,
+    /// Color (unpremultiplied) that the effect is mixed towards by its alpha.
+    tint: [f32; 4],
 }
 
 #[derive(Debug)]
@@ -131,16 +133,23 @@ impl FramebufferEffect {
             mask,
             oil_throttle,
             appearance,
+            tint: [0.; 4],
         }
     }
 }
 
 impl FramebufferEffectElement {
+    /// Mixes the effect towards `tint` (unpremultiplied) by its alpha.
+    pub fn with_tint(mut self, tint: [f32; 4]) -> Self {
+        self.tint = tint;
+        self
+    }
+
     fn compute_uniforms(
         &self,
         crop: Rectangle<f64, Logical>,
         transform: Transform,
-    ) -> [Uniform<'static>; 7] {
+    ) -> [Uniform<'static>; 8] {
         let offset = crop.loc - (self.clip_geo.loc - self.geometry.loc);
         let offset = Vec2::new(offset.x as f32, offset.y as f32);
         let crop_size = Vec2::new(crop.size.w as f32, crop.size.h as f32);
@@ -166,6 +175,7 @@ impl FramebufferEffectElement {
             Uniform::new("noise", self.noise),
             Uniform::new("saturation", self.saturation),
             Uniform::new("bg_color", [0f32, 0., 0., 0.]),
+            Uniform::new("tint", self.tint),
         ]
     }
 }
@@ -561,7 +571,7 @@ impl FramebufferEffectElement {
                 return Ok(());
             };
 
-            let [a, b, c, d, e, f, g] = self.compute_uniforms(crop, frame.transformation());
+            let [a, b, c, d, e, f, g, h] = self.compute_uniforms(crop, frame.transformation());
             let uniforms = [
                 a,
                 b,
@@ -570,6 +580,7 @@ impl FramebufferEffectElement {
                 e,
                 f,
                 g,
+                h,
                 Uniform::new("niri_mask", 1i32),
                 mat3_uniform("geo_to_mask", mask.geo_to_mask),
                 Uniform::new("mask_threshold", mask.threshold),
@@ -598,8 +609,8 @@ impl FramebufferEffectElement {
                 .postprocess_clip_and_reveal
                 .clone();
             if let Some(program) = program {
-                let [a, b, c, d, e, f, g] = self.compute_uniforms(crop, frame.transformation());
-                let uniforms = [a, b, c, d, e, f, g, Uniform::new("niri_reveal", reveal)];
+                let [a, b, c, d, e, f, g, h] = self.compute_uniforms(crop, frame.transformation());
+                let uniforms = [a, b, c, d, e, f, g, h, Uniform::new("niri_reveal", reveal)];
                 return frame.render_texture_from_to(
                     texture,
                     Rectangle::from_size(texture.size().to_f64()),
@@ -675,7 +686,9 @@ impl<'render> RenderElement<TtyRenderer<'render>> for FramebufferEffectElement {
 impl Inner {
     /// Whether this was created for the renderer with `context_id`.
     fn is_for(&self, context_id: &ContextId<GlesTexture>) -> bool {
-        self.oil.as_ref().is_none_or(|oil| oil.context_id() == *context_id)
+        self.oil
+            .as_ref()
+            .is_none_or(|oil| oil.context_id() == *context_id)
     }
 
     fn new(renderer: &mut GlesRenderer) -> Self {

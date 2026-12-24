@@ -31,9 +31,9 @@ pub struct MappedLayer {
     /// Up-to-date rules.
     rules: ResolvedLayerRules,
 
-    /// Minimum oil strength while revealed over a fullscreen window, where text below the surface
-    /// would otherwise turn into ghostly glyphs.
-    min_oil_strength: std::cell::Cell<Option<f64>>,
+    /// Minimum oil strength and oil tint while revealed over a fullscreen window, where text
+    /// below the surface would otherwise turn into ghostly glyphs.
+    fullscreen_reveal_oil: std::cell::Cell<Option<(f64, Option<[f32; 4]>)>>,
 
     /// Number of commits, to tell when the contents changed.
     commits: u64,
@@ -93,7 +93,7 @@ impl MappedLayer {
             surface,
             pre_commit_hook,
             rules,
-            min_oil_strength: std::cell::Cell::new(None),
+            fullscreen_reveal_oil: std::cell::Cell::new(None),
             commits: 0,
             recompute_rules_on_commit: false,
             block_out_buffer: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
@@ -148,9 +148,10 @@ impl MappedLayer {
         &self.surface
     }
 
-    /// Sets the minimum oil strength for when the surface is revealed over a fullscreen window.
-    pub fn set_min_oil_strength(&self, min: Option<f64>) {
-        self.min_oil_strength.set(min);
+    /// Sets the minimum oil strength and the oil tint for when the surface is revealed over a
+    /// fullscreen window.
+    pub fn set_fullscreen_reveal_oil(&self, oil: Option<(f64, Option<[f32; 4]>)>) {
+        self.fullscreen_reveal_oil.set(oil);
     }
 
     /// Notes a commit of the surface.
@@ -267,8 +268,9 @@ impl MappedLayer {
         let surface_anim_scale = Scale::from(1.);
         let radius = self.rules.geometry_corner_radius.unwrap_or_default();
         let mut effect = self.rules.background_effect;
-        if let Some(min) = self.min_oil_strength.get() {
+        if let Some((min, tint)) = self.fullscreen_reveal_oil.get() {
             effect.oil_strength = Some(effect.oil_strength.unwrap_or(1.).max(min));
+            effect.oil_tint = tint;
         }
         background_effect::render_for_tile(
             ctx.as_gles(),
