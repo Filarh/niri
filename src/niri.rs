@@ -4565,8 +4565,12 @@ impl Niri {
         }
 
         // Then, the Alt-Tab switcher.
-        self.window_mru_ui
-            .render_output(self, output, ctx.r(), &mut |elem| push(elem.into()));
+        if let Some(paint) = self
+            .window_mru_ui
+            .render_output(self, output, ctx.r(), &mut |elem| push(elem.into()))
+        {
+            push(paint.into());
+        }
 
         // Controls revealed over a fullscreen window.
         self.fullscreen_reveal

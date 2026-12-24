@@ -164,6 +164,10 @@ struct Inner {
     /// Scope panel textures.
     scope_panel: RefCell<ScopePanel>,
 
+    /// Cache the painted desktop only for the lifetime of this switcher.
+    /// Keep capture targets separate so blocked windows stay private.
+    oil: RefCell<HashMap<(Output, usize), crate::render_helpers::overview_oil::OverviewOil>>,
+
     /// Backdrop buffers for each output.
     backdrop_buffers: RefCell<HashMap<Output, SolidColorBuffer>>,
 
@@ -943,6 +947,7 @@ impl WindowMruUi {
             config: self.config.clone(),
             output,
             scope_panel: Default::default(),
+            oil: Default::default(),
             backdrop_buffers: Default::default(),
             offscreen: OffscreenBuffer::default(),
         };
@@ -1101,15 +1106,15 @@ impl WindowMruUi {
         output: &Output,
         mut ctx: RenderCtx<R>,
         push: &mut dyn FnMut(WindowMruUiRenderElement<R>),
-    ) {
+    ) -> Option<crate::render_helpers::framebuffer_effect::FramebufferEffectElement> {
         let (inner, progress) = match &self.state {
-            UiState::Closed { .. } => return,
+            UiState::Closed { .. } => return None,
             UiState::Closing { inner, anim } => (inner, anim.clamped_value()),
             UiState::Open(inner) => {
                 if inner.is_fully_open() {
                     (inner, 1.)
                 } else {
-                    return;
+                    return None;
                 }
             }
         };
@@ -1122,7 +1127,28 @@ impl WindowMruUi {
         let mut buffers = inner.backdrop_buffers.borrow_mut();
         let buffer = buffers.entry(output.clone()).or_default();
         buffer.resize(output_size(output));
-        buffer.set_color(BACKDROP_COLOR);
+        let config = niri.config.borrow().oil;
+        let mut paint = None;
+        if !config.off && config.overview_backdrop > 0. {
+            let size = output_size(output);
+            let scale = output.current_scale().fractional_scale();
+            let key = size.w.to_bits()
+                ^ size.h.to_bits().rotate_left(21)
+                ^ scale.to_bits().rotate_left(42);
+            inner
+                .oil
+                .borrow_mut()
+                .entry((output.clone(), ctx.target as usize))
+                .or_default()
+                .render(&config, size, scale, &[], progress, key, &mut |elem| {
+                    paint = Some(elem)
+                });
+        }
+        buffer.set_color(if paint.is_some() {
+            Color32F::new(0., 0., 0., 0.42)
+        } else {
+            BACKDROP_COLOR
+        });
         let render_backdrop = |alpha| {
             SolidColorRenderElement::from_buffer(
                 buffer,
@@ -1180,6 +1206,7 @@ impl WindowMruUi {
         if !pushed_offscreen {
             push(WindowMruUiRenderElement::SolidColor(render_backdrop(alpha)));
         }
+        paint
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
