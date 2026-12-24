@@ -1255,6 +1255,8 @@ pub struct BackgroundEffectRule {
     #[knuffel(child, unwrap(argument))]
     pub oil_strength: Option<FloatOrInt<0, 4>>,
     #[knuffel(child, unwrap(argument))]
+    pub oil_text: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
     pub noise: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
     pub saturation: Option<FloatOrInt<0, 1000>>,
@@ -1290,6 +1292,9 @@ pub struct BackgroundEffect {
     /// longer, more painterly strokes.
     pub oil_strength: Option<f64>,
 
+    /// How much text on a translucent window looks painted with a brush, from 0 to 1.
+    pub oil_text: Option<f64>,
+
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
 
@@ -1306,6 +1311,10 @@ impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
 
         if let Some(x) = part.oil_strength {
             self.oil_strength = Some(x.0);
+        }
+
+        if let Some(x) = part.oil_text {
+            self.oil_text = Some(x.0);
         }
 
         if let Some(x) = part.noise {

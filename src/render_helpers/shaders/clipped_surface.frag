@@ -67,12 +67,19 @@ float niri_stroke_reveal(float reveal) {
 
 float niri_rounding_alpha(vec2 coords, vec2 size, vec4 corner_radius);
 vec4 postprocess(vec4 color);
+#if defined(NIRI_OIL_TEXT)
+vec4 oil_paint_text(vec2 coords);
+#endif
 
 void main() {
     vec3 coords_geo = input_to_geo * vec3(v_coords, 1.0);
 
     // Sample the texture.
+#if defined(NIRI_OIL_TEXT) && !defined(NO_ALPHA)
+    vec4 color = oil_paint_text(v_coords);
+#else
     vec4 color = texture2D(tex, v_coords);
+#endif
 #if defined(NO_ALPHA)
     color = vec4(color.rgb, 1.0);
 #endif

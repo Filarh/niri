@@ -426,6 +426,7 @@ impl<W: LayoutElement> Tile<W> {
             .geometry_corner_radius()
             .fit_to(window_size.w as f32, window_size.h as f32);
         self.rounded_corner_damage.set_corner_radius(radius);
+        self.rounded_corner_damage.set_oil_text(self.oil_text());
     }
 
     pub fn advance_animations(&mut self) {
@@ -1205,8 +1206,25 @@ impl<W: LayoutElement> Tile<W> {
             let radius = radius.fit_to(window_size.w as f32, window_size.h as f32);
 
             let clip_shader = ClippedSurfaceRenderElement::shader(ctx.renderer).cloned();
+            let oil_text = self.oil_text();
+            let oil_text_shader = (oil_text > 0.)
+                .then(|| ClippedSurfaceRenderElement::oil_text_shader(ctx.renderer).cloned())
+                .flatten();
             let clip = |elem| match elem {
                 LayoutElementRenderElement::Wayland(elem) => {
+                    if let Some(shader) = oil_text_shader.clone() {
+                        let (geo, radius) = if clip_to_geometry {
+                            (geo, radius)
+                        } else {
+                            // Paint the text without clipping anything.
+                            let geo = elem.geometry(scale).to_f64().to_logical(scale);
+                            (geo, CornerRadius::default())
+                        };
+                        return ClippedSurfaceRenderElement::new(elem, scale, geo, shader, radius)
+                            .with_oil_text(oil_text)
+                            .into();
+                    }
+
                     // If we should clip to geometry, render a clipped window.
                     if clip_to_geometry {
                         if let Some(shader) = clip_shader.clone() {
@@ -1262,7 +1280,7 @@ impl<W: LayoutElement> Tile<W> {
                 }
             };
 
-            if clip_to_geometry && clip_shader.is_some() {
+            if clip_shader.is_some() {
                 let damage = self.rounded_corner_damage.render(geo);
                 push(damage.into());
             }
@@ -1585,6 +1603,15 @@ impl<W: LayoutElement> Tile<W> {
             texture_with_blocked_out_bg: Default::default(),
             blocked_out_texture: Default::default(),
         }
+    }
+
+    /// How much text in the window looks painted with a brush.
+    fn oil_text(&self) -> f32 {
+        if self.options.oil.off {
+            return 0.;
+        }
+        let effect = self.window.rules().background_effect;
+        effect.oil_text.unwrap_or(0.) as f32
     }
 
     /// The non-xray oil paint background effect of this tile, if any.

@@ -16,6 +16,8 @@ pub struct Shaders {
     pub level_meter: Option<ShaderProgram>,
     pub shadow: Option<ShaderProgram>,
     pub clipped_surface: Option<GlesTexProgram>,
+    /// `clipped_surface` with text painted with a brush.
+    pub clipped_surface_oil_text: Option<GlesTexProgram>,
     pub postprocess_and_clip: Option<GlesTexProgram>,
     /// `postprocess_and_clip` additionally masked by the alpha of the `niri_mask` texture, and
     /// painted in along brush strokes by `niri_reveal`.
@@ -162,6 +164,30 @@ impl Shaders {
             })
             .ok();
 
+        let clipped_surface_oil_text = renderer
+            .compile_custom_texture_shader(
+                [
+                    include_str!("clipped_surface.frag")
+                        .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_OIL_TEXT"),
+                    include_str!("rounding_alpha.frag").to_owned(),
+                    include_str!("oil_text.frag").to_owned(),
+                    "\nvec4 postprocess(vec4 color) { return color; }".to_owned(),
+                ]
+                .concat(),
+                &[
+                    UniformName::new("niri_scale", UniformType::_1f),
+                    UniformName::new("geo_size", UniformType::_2f),
+                    UniformName::new("corner_radius", UniformType::_4f),
+                    UniformName::new("input_to_geo", UniformType::Matrix3x3),
+                    UniformName::new("niri_texel", UniformType::_2f),
+                    UniformName::new("oil_text", UniformType::_1f),
+                ],
+            )
+            .map_err(|err| {
+                warn!("error compiling clipped surface oil text shader: {err:?}");
+            })
+            .ok();
+
         let postprocess_and_clip = renderer
             .compile_custom_texture_shader(
                 concat!(
@@ -275,6 +301,7 @@ impl Shaders {
             level_meter,
             shadow,
             clipped_surface,
+            clipped_surface_oil_text,
             postprocess_and_clip,
             postprocess_clip_and_mask,
             postprocess_clip_and_reveal,

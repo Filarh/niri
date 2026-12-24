@@ -15,6 +15,10 @@ use super::renderer::{AsGlesFrame as _, NiriRenderer};
 use super::shaders::{mat3_uniform, Shaders};
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 
+/// How far `oil_text.frag` samples from a pixel, in buffer pixels: splatter lands up to 8 pixels from
+/// its letter with a radius of up to 2.
+const OIL_TEXT_REACH: f64 = 11.;
+
 #[derive(Debug)]
 pub struct ClippedSurfaceRenderElement<R: NiriRenderer> {
     inner: WaylandSurfaceRenderElement<R>,
@@ -22,12 +26,15 @@ pub struct ClippedSurfaceRenderElement<R: NiriRenderer> {
     corner_radius: CornerRadius,
     geometry: Rectangle<f64, Logical>,
     scale: f32,
+    /// How much text looks painted; needs the program from `oil_text_shader()`.
+    oil_text: Option<f32>,
 }
 
 #[derive(Debug, Default, Clone)]
 pub struct RoundedCornerDamage {
     damage: ExtraDamage,
     corner_radius: CornerRadius,
+    oil_text: f32,
 }
 
 impl<R: NiriRenderer> ClippedSurfaceRenderElement<R> {
@@ -44,7 +51,21 @@ impl<R: NiriRenderer> ClippedSurfaceRenderElement<R> {
             corner_radius,
             geometry,
             scale: scale.x as f32,
+            oil_text: None,
         }
+    }
+
+    pub fn with_oil_text(mut self, oil_text: f32) -> Self {
+        self.oil_text = Some(oil_text);
+        self
+    }
+
+    /// Physical distance at which a change of the surface can still be visible.
+    fn oil_text_reach(&self, scale: Scale<f64>) -> Option<i32> {
+        self.oil_text?;
+        let buf_to_physical =
+            f64::from(self.inner.geometry(scale).size.w) / self.inner.src().size.w.max(1.);
+        Some((OIL_TEXT_REACH * buf_to_physical).ceil() as i32)
     }
 
     fn compute_uniforms(&self) -> Vec<Uniform<'static>> {
@@ -91,16 +112,25 @@ impl<R: NiriRenderer> ClippedSurfaceRenderElement<R> {
 
         let geo_size = (self.geometry.size.w as f32, self.geometry.size.h as f32);
 
-        vec![
+        let mut uniforms = vec![
             Uniform::new("niri_scale", self.scale),
             Uniform::new("geo_size", geo_size),
             Uniform::new("corner_radius", <[f32; 4]>::from(self.corner_radius)),
             mat3_uniform("input_to_geo", input_to_geo),
-        ]
+        ];
+        if let Some(oil_text) = self.oil_text {
+            uniforms.push(Uniform::new("niri_texel", (1. / buf_size).to_array()));
+            uniforms.push(Uniform::new("oil_text", oil_text));
+        }
+        uniforms
     }
 
     pub fn shader(renderer: &mut R) -> Option<&GlesTexProgram> {
         Shaders::get(renderer).clipped_surface.as_ref()
+    }
+
+    pub fn oil_text_shader(renderer: &mut R) -> Option<&GlesTexProgram> {
+        Shaders::get(renderer).clipped_surface_oil_text.as_ref()
     }
 
     pub fn will_clip(
@@ -186,13 +216,25 @@ impl<R: NiriRenderer> Element for ClippedSurfaceRenderElement<R> {
         // Intersect with geometry, since we're clipping by it.
         let mut geo = self.geometry.to_physical_precise_round(scale);
         geo.loc -= self.geometry(scale).loc;
+        let reach = self.oil_text_reach(scale).unwrap_or(0);
         damage
             .into_iter()
+            .map(|mut rect| {
+                // Paint of the changed text also lands around it.
+                rect.loc -= Point::from((reach, reach));
+                rect.size += Size::from((reach, reach)).upscale(2);
+                rect
+            })
             .filter_map(|rect| rect.intersection(geo))
             .collect()
     }
 
     fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        // Painted text can be translucent anywhere.
+        if self.oil_text.is_some() {
+            return OpaqueRegions::default();
+        }
+
         let regions = self.inner.opaque_regions(scale);
 
         // Intersect with geometry, since we're clipping by it.
@@ -298,6 +340,13 @@ impl RoundedCornerDamage {
         // FIXME: make the damage granular.
         self.corner_radius = corner_radius;
         self.damage.damage_all();
+    }
+
+    pub fn set_oil_text(&mut self, oil_text: f32) {
+        if self.oil_text != oil_text {
+            self.oil_text = oil_text;
+            self.damage.damage_all();
+        }
     }
 
     pub fn render(&self, geometry: Rectangle<f64, Logical>) -> ExtraDamage {
