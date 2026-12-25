@@ -240,6 +240,12 @@ impl CornerRadius {
         // The largest that niri_painted_alpha() in rounding_alpha.frag can reach.
         self.top_left * 2.
     }
+
+    /// How far a painted edge leaves gaps at its sides, away from the corners.
+    pub fn painted_gap(self) -> f32 {
+        // The largest gap in niri_painted_edge() in rounding_alpha.frag without its ends.
+        self.top_left * 0.64
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

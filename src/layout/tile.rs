@@ -572,7 +572,7 @@ impl<W: LayoutElement> Tile<W> {
             .scaled_by(1. - self.expanded_progress() as f32)
             .fit_to(size.w as f32, size.h as f32);
         let edge = if radius.painted {
-            radius.painted_reach()
+            radius.painted_gap()
         } else {
             radius
                 .top_left

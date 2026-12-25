@@ -43,11 +43,15 @@ const STEER: f64 = 3.5;
 const STROKES: f64 = 0.62;
 
 /// Distance from which on paint leaves a tail, in logical pixels.
-const TAIL_FROM: f64 = 150.;
+const TAIL_FROM: f64 = 110.;
+/// Smallest radius of paint that does, in logical pixels: droplets fly over the canvas.
+const TAIL_RADIUS: f64 = 13.;
+/// How far apart the bits of a tail are, relative to their radius, so that they flow together.
+const TAIL_GAP: f64 = 0.85;
 /// Speed below which it doesn't anymore, in logical pixels per second.
-const TAIL_SPEED: f64 = 30.;
-/// How full the pool can get with tails, so that there's room for new paint.
-const TAIL_ROOM: f64 = 0.7;
+const TAIL_SPEED: f64 = 16.;
+/// Most bits of tails at once, so that there's room for new paint, and for tails when it's loud.
+const MAX_TAILS: usize = 130;
 /// How far around it the pointer drags wet paint along, in logical pixels.
 const STIR_REACH: f64 = 70.;
 /// How much of the speed of the pointer paint takes.
@@ -87,6 +91,8 @@ pub struct Blot {
     age: f64,
     /// How far it glided since it left the last bit of its tail, if it leaves one.
     tail: Option<f64>,
+    /// Whether it's a bit of such a tail.
+    is_tail: bool,
 }
 
 impl Blot {
@@ -113,7 +119,8 @@ impl Blot {
             aim: direction,
             drag,
             age: 0.,
-            tail: (distance > TAIL_FROM).then_some(0.),
+            tail: (distance > TAIL_FROM && radius > TAIL_RADIUS).then_some(0.),
+            is_tail: false,
         }
     }
 
@@ -201,7 +208,10 @@ impl Blot {
 
     /// The bit of its tail that it leaves behind now, if it does.
     fn leave_tail(&mut self) -> Option<Self> {
-        let gap = self.radius * 0.8;
+        // Drawn out to a point where it came from, and as wide as the paint that it follows.
+        let left = self.speed() / (self.speed() + STRETCH_SPEED);
+        let radius = self.first_radius * (0.8 - 0.6 * left);
+        let gap = radius * TAIL_GAP;
         let tail = self.tail.as_mut().filter(|tail| **tail >= gap)?;
         *tail = 0.;
         if self.speed() < TAIL_SPEED {
@@ -209,9 +219,6 @@ impl Blot {
             return None;
         }
 
-        // Thinner the farther it got, and lying across like a drawn-out drop.
-        let left = self.speed() / (self.speed() + STRETCH_SPEED);
-        let radius = self.first_radius * (0.28 + 0.5 * left);
         let rest = radius * 0.5;
         let thickness = FILM + (self.thickness - FILM) * 0.7;
         Some(Self {
@@ -223,6 +230,7 @@ impl Blot {
             // Any other shape.
             seed: (self.seed * 1.618 + 3.7) % 64.,
             tail: None,
+            is_tail: true,
             ..*self
         })
     }
@@ -279,8 +287,9 @@ impl Pool {
             seen
         });
 
-        let room = (TAIL_ROOM * MAX_BLOTS as f64) as usize;
-        tails.truncate(room.saturating_sub(self.blots.len()));
+        let tailing = self.blots.iter().filter(|blot| blot.is_tail).count();
+        let room = MAX_TAILS.saturating_sub(tailing);
+        tails.truncate(room.min(MAX_BLOTS.saturating_sub(self.blots.len())));
         self.blots.extend(tails);
     }
 

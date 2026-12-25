@@ -2,6 +2,30 @@
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
+/// Gaps at the edge of the view up to this wide, in logical pixels, don't count: those are what the
+/// ragged edges of a window that fills the view leave.
+const FRINGE: f64 = 10.;
+
+/// `cover`, up to the edges of the view that it almost reaches.
+fn without_fringe(
+    view: Rectangle<f64, Logical>,
+    cover: Rectangle<f64, Logical>,
+) -> Rectangle<f64, Logical> {
+    let snap = |pos: f64, edge: f64| {
+        if (pos - edge).abs() < FRINGE {
+            edge
+        } else {
+            pos
+        }
+    };
+    let (start, end) = (view.loc, view.loc + view.size);
+    let far = cover.loc + cover.size;
+    Rectangle::from_extremities(
+        (snap(cover.loc.x, start.x), snap(cover.loc.y, start.y)),
+        (snap(far.x, end.x), snap(far.y, end.y)),
+    )
+}
+
 /// The parts of a view that nothing covers.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Visible(Vec<Rectangle<f64, Logical>>);
@@ -13,6 +37,7 @@ impl Visible {
     ) -> Self {
         // One part at a time: Smithay skips some when it subtracts from many at once.
         let parts = covers.into_iter().fold(vec![view], |parts, cover| {
+            let cover = without_fringe(view, cover);
             parts
                 .into_iter()
                 .flat_map(|part| part.subtract_rect(cover))
@@ -142,6 +167,13 @@ mod tests {
             assert!(!visible.overlaps(cover));
         }
         assert!(visible.contains(Point::from((40.5, 30.))));
+    }
+
+    #[test]
+    fn ragged_edges_at_the_edge_of_the_view_show_nothing() {
+        let view = rect(0., 0., 100., 100.);
+        assert!(Visible::new(view, [rect(9., 9., 82., 82.)]).is_empty());
+        assert!(!Visible::new(view, [rect(9., 9., 71., 82.)]).is_empty());
     }
 
     #[test]
