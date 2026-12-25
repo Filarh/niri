@@ -39,6 +39,7 @@ impl Stage {
                 reach: 260.,
                 farthest: f64::MAX,
                 amount: 1.,
+                speed: 1.,
             },
             placement: Placement {
                 by_room: true,
@@ -56,7 +57,7 @@ impl Stage {
         };
         let size = Size::from((1200., 700.));
         self.film.set_canvas(size, &self.visible);
-        self.film.advance(DT, size, None);
+        self.film.advance(DT * self.measure.speed, size, None);
         let mut to = Spill {
             film: &mut self.film,
             gushes: &mut self.gushes,
@@ -127,6 +128,21 @@ fn a_sound_without_news_is_over_soon() {
         stage.step(false, &[note(5, 50., 0.7)], Default::default());
     }
     assert!(!stage.source.has_news(stage.serial));
+}
+
+#[test]
+fn the_speed_of_the_paint_does_not_end_a_sound() {
+    for speed in [0.2, 1., 4.] {
+        let mut stage = Stage::new((1200., 700.));
+        stage.measure.speed = speed;
+        stage.step(true, &[note(5, 50., 0.7)], Default::default());
+        // About a quarter of a second.
+        for _ in 0..(0.25 / DT) as usize {
+            stage.step(false, &[note(5, 50., 0.7)], Default::default());
+        }
+        assert!(stage.source.has_news(stage.serial));
+        assert!(stage.paint().0 > 0.);
+    }
 }
 
 #[test]

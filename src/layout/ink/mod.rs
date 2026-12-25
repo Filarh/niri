@@ -103,8 +103,7 @@ impl Ink {
         let grooves = relief.map(|relief| (&*relief.grooves, config.winding));
         self.film.set_canvas(view, &canvas);
         // Time goes by faster for the paint: it gets as far, and dries when it's there.
-        let dt = dt * config.speed;
-        self.film.advance(dt, view, grooves);
+        self.film.advance(dt * config.speed, view, grooves);
 
         if playing {
             let mut to = Spill {
@@ -116,6 +115,7 @@ impl Ink {
                     reach: config.reach,
                     farthest: config.max_distance.unwrap_or(f64::MAX),
                     amount: config.amount,
+                    speed: config.speed,
                 },
                 placement: Placement {
                     by_room: config.flow == LevelMeterFlow::Auto,

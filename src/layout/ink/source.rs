@@ -53,6 +53,8 @@ pub struct Measure {
     pub farthest: f64,
     /// How much paint there is, 1 for the usual.
     pub amount: f64,
+    /// How fast time goes by for the paint, but not for the sound.
+    pub speed: f64,
 }
 
 /// Where the sound of a window comes out.
@@ -338,7 +340,7 @@ impl Spill<'_> {
                 radius: size * 1.25,
                 speed: TURNS * spin * (0.6 + 0.8 * strength),
             };
-            self.film.whirl(dt, &whirl);
+            self.film.whirl(dt * self.measure.speed, &whirl);
             speed = TURNS * (0.6 + 0.8 * strength);
             direction = side.upscale(-spin);
         }
