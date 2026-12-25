@@ -18,7 +18,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::SurfaceCachedState;
 
 use super::floating::{FloatingSpace, FloatingSpaceRenderElement};
-use super::ink::Ink;
+use super::ink::{has_opening, Ink};
 use super::scrolling::{
     Column, ColumnWidth, ScrollDirection, ScrollingSpace, ScrollingSpaceRenderElement,
 };
@@ -435,16 +435,17 @@ impl<W: LayoutElement> Workspace<W> {
                 .filter(|(_, _, visible)| *visible)
                 .map(|(tile, pos, _)| (tile, Rectangle::new(pos, tile.animated_tile_size())))
         };
-        if !visible().any(|(tile, geo)| is_window(tile.window()) && geo.overlaps(view)) {
+        let window = visible().find(|(tile, geo)| is_window(tile.window()) && geo.overlaps(view));
+        let Some((_, window)) = window else {
             return false;
-        }
+        };
         // Without the meter the window has a tint.
         if self.options.layout.level_meter.off {
             return true;
         }
         // The meter paints the canvas. Wet paint takes the new level along with its next step.
         let covers = visible().flat_map(|(tile, geo)| tile.covers(geo.loc));
-        !self.ink.is_wet() && !Visible::new(view, covers).is_empty()
+        !self.ink.is_wet() && has_opening(window, &Visible::new(view, covers))
     }
 
     pub fn update_config(&mut self, base_options: Rc<Options>) {

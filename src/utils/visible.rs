@@ -1,6 +1,23 @@
 //! What can be seen, so that nothing is kept, computed or drawn where it can't.
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::utils::{Coordinate, Logical, Point, Rectangle, Size};
+
+/// What `others` leave of `rects`.
+///
+/// Takes one at a time: Smithay skips some when it subtracts from many at once.
+pub fn subtract<N: Coordinate, Kind>(
+    rects: impl IntoIterator<Item = Rectangle<N, Kind>>,
+    others: impl IntoIterator<Item = Rectangle<N, Kind>>,
+) -> Vec<Rectangle<N, Kind>> {
+    others
+        .into_iter()
+        .fold(rects.into_iter().collect(), |rects, other| {
+            rects
+                .into_iter()
+                .flat_map(|rect: Rectangle<N, Kind>| rect.subtract_rect(other))
+                .collect()
+        })
+}
 
 /// Gaps at the edge of the view up to this wide, in logical pixels, don't count: those are what the
 /// ragged edges of a window that fills the view leave.
@@ -35,15 +52,8 @@ impl Visible {
         view: Rectangle<f64, Logical>,
         covers: impl IntoIterator<Item = Rectangle<f64, Logical>>,
     ) -> Self {
-        // One part at a time: Smithay skips some when it subtracts from many at once.
-        let parts = covers.into_iter().fold(vec![view], |parts, cover| {
-            let cover = without_fringe(view, cover);
-            parts
-                .into_iter()
-                .flat_map(|part| part.subtract_rect(cover))
-                .collect()
-        });
-        Self(parts)
+        let covers = covers.into_iter().map(|cover| without_fringe(view, cover));
+        Self(subtract([view], covers))
     }
 
     pub fn is_empty(&self) -> bool {

@@ -134,10 +134,9 @@ impl Source {
             self.gathered[i] = to.rng.f32() * 0.5;
 
             let along = (i as f64 + to.rng.f64()) / STRETCHES as f64;
-            let (edge, out) = on_outline(window, along);
-            if !to.canvas.contains(edge + out.upscale(LIP)) {
+            let Some((edge, out)) = opening(window, along, to.canvas) else {
                 continue;
-            }
+            };
 
             // The bass is at the bottom, and comes in bigger blots than the highs at the top.
             let pitch = 1. - (2. * along - 1.).abs() as f32;
@@ -260,6 +259,23 @@ fn profile_at(profile: &[f32], stretch: usize) -> Option<f32> {
     Some(profile[a] * (1. - t) + profile[(a + 1) % n] * t)
 }
 
+/// Whether paint can come out from under a window anywhere.
+pub fn has_opening(window: Rectangle<f64, Logical>, canvas: &Visible) -> bool {
+    (0..STRETCHES).any(|i| opening(window, i as f64 / STRETCHES as f64, canvas).is_some())
+}
+
+/// Like [`on_outline()`], if the canvas is visible there.
+fn opening(
+    window: Rectangle<f64, Logical>,
+    along: f64,
+    canvas: &Visible,
+) -> Option<(Point<f64, Logical>, Point<f64, Logical>)> {
+    let (edge, out) = on_outline(window, along);
+    canvas
+        .contains(edge + out.upscale(LIP))
+        .then_some((edge, out))
+}
+
 /// The point at a position along the outline in [0, 1), and the direction out of the window there.
 ///
 /// Starts at the bottom center and goes clockwise: 0.25 is on the left side and 0.5 at the top.
@@ -293,6 +309,15 @@ fn on_outline(
 #[cfg(test)]
 mod tests {
     use smithay::utils::Size;
+
+    #[test]
+    fn a_window_that_fills_the_view_has_no_opening() {
+        let view = Rectangle::from_size(Size::from((1000., 600.)));
+        let canvas = Visible::new(view, []);
+        assert!(!has_opening(view, &canvas));
+        let window = Rectangle::new(Point::from((0., 40.)), Size::from((1000., 560.)));
+        assert!(has_opening(window, &canvas));
+    }
 
     use super::*;
 

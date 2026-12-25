@@ -15,8 +15,8 @@ use niri_config::LevelMeter;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use self::pool::{Pool, CREEP, THIN};
+pub use self::source::{has_opening, Sound, Source};
 use self::source::{Push, Spill};
-pub use self::source::{Sound, Source};
 use crate::render_helpers::canvas_relief::Relief;
 use crate::render_helpers::ink::{InkCanvas, InkRenderElement, Look, Stamp};
 use crate::render_helpers::pace::Pace;

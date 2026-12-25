@@ -16,6 +16,7 @@ use super::light::{self, parts, InFront, Material};
 use super::renderer::{AsGlesFrame as _, NiriRenderer};
 use super::shaders::{mat3_uniform, Shaders};
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
+use crate::utils::visible::subtract;
 
 /// How far `oil_text.frag` samples from a pixel, in buffer pixels: splatter lands up to 8 pixels from
 /// its letter with a radius of up to 2.
@@ -189,8 +190,8 @@ impl<R: NiriRenderer> ClippedSurfaceRenderElement<R> {
             let corners = corners
                 .into_iter()
                 .map(|rect| rect.to_physical_precise_up(scale));
-            let geo = Rectangle::subtract_rects_many([geo], corners);
-            !Rectangle::subtract_rects_many([elem_geo], geo).is_empty()
+            let geo = subtract([geo], corners);
+            !subtract([elem_geo], geo).is_empty()
         }
     }
 
@@ -314,7 +315,7 @@ impl<R: NiriRenderer> Element for ClippedSurfaceRenderElement<R> {
                 rect
             });
 
-            OpaqueRegions::from_slice(&Rectangle::subtract_rects_many(regions, corners))
+            OpaqueRegions::from_slice(&subtract(regions, corners))
         }
     }
 

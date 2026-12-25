@@ -39,9 +39,9 @@ float niri_light_falloff() {
     float r = length(d);
     if (r >= 1.0)
         return 0.0;
-    float reach = 0.55 + 0.45 * smoothstep(0.15, 0.85, niri_spread(d / max(r, 0.001), dot(niri_light.xy, vec2(0.0031, 0.0023))));
+    float reach = 0.6 + 0.4 * smoothstep(0.15, 0.85, niri_spread(d / max(r, 0.001), dot(niri_light.xy, vec2(0.0031, 0.0023))));
     // Wisps at its edge, that stay where they are on the canvas.
-    r /= reach * (1.0 - 0.25 * niri_noise(gl_FragCoord.xy / 38.0));
+    r /= reach * (1.0 - 0.2 * niri_noise(gl_FragCoord.xy / 38.0));
     float t = max(1.0 - r * r, 0.0);
     return t * t;
 }
@@ -62,7 +62,7 @@ vec4 niri_light_paint(vec4 color, vec2 slope, float falloff) {
     slope *= niri_light_material.x;
     slope /= 1.0 + length(slope);
 
-    vec3 to_light = normalize(vec3(niri_light.xy - gl_FragCoord.xy, niri_light.z * 0.30));
+    vec3 to_light = normalize(vec3(niri_light.xy - gl_FragCoord.xy, niri_light.z * 0.23));
     vec3 normal = normalize(vec3(-slope, 1.0));
     vec3 middle = normalize(to_light + vec3(0.0, 0.0, 1.0));
 

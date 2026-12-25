@@ -24,6 +24,7 @@ use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEf
 use crate::render_helpers::oil::{self, OilOptions, OilThrottle, OilThrottleFrame};
 use crate::render_helpers::pace;
 use crate::utils::region::TransformedRegion;
+use crate::utils::visible::subtract;
 
 #[derive(Debug, Default)]
 pub struct OverviewOil {
@@ -199,7 +200,7 @@ impl OverviewOil {
         );
 
         // Around the cards.
-        let backdrop_rects = output_i32.subtract_rects(card_rects);
+        let backdrop_rects = subtract([output_i32], card_rects);
         render(
             &mut inner.backdrop,
             config.overview_backdrop,

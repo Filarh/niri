@@ -13,9 +13,14 @@ use std::cell::{Cell, RefCell};
 use super::damage::{ExtraDamage, ExtraDamageElement};
 use super::pace::Pace;
 use crate::utils::get_monotonic_time;
+use crate::utils::visible::subtract;
 
 /// Moves smaller than this many logical pixels don't move the light.
 const MIN_MOVE: f64 = 2.;
+
+/// How far the light gets at most, relative to its radius: it's uneven, and as big as a disc of that
+/// radius altogether.
+const UNEVEN_REACH: f64 = 1.3;
 
 thread_local! {
     /// The light of the output being rendered.
@@ -105,6 +110,10 @@ impl PointerLight {
         from.map(|from| (from, pos))
     }
 
+    fn reach(&self) -> f64 {
+        self.config.radius * UNEVEN_REACH
+    }
+
     /// Lights the output that is about to be rendered, and returns the element that repaints the
     /// lit area when the light moves.
     ///
@@ -126,7 +135,7 @@ impl PointerLight {
             CURRENT.set(Some(Light {
                 pos: self.pos.to_physical(scale),
                 output_size,
-                radius: self.config.radius * scale,
+                radius: self.reach() * scale,
                 strength: self.config.strength as f32,
                 glaze: self.config.glaze as f32,
                 color: [
@@ -137,8 +146,8 @@ impl PointerLight {
             }));
         }
 
-        let radius = Point::from((self.config.radius, self.config.radius));
-        let size = Size::from((self.config.radius, self.config.radius)).upscale(2.);
+        let radius = Point::from((self.reach(), self.reach()));
+        let size = Size::from((self.reach(), self.reach())).upscale(2.);
         Some(self.damage.render(Rectangle::new(self.pos - radius, size)))
     }
 }
@@ -207,11 +216,11 @@ impl InFront {
                 rect
             };
             let area = to_local(area);
-            let lit = Rectangle::subtract_rects_many(
+            let lit = subtract(
                 damage.iter().filter_map(|rect| rect.intersection(area)),
                 effects.iter().copied().map(to_local),
             );
-            let unlit = Rectangle::subtract_rects_many(damage.iter().copied(), lit.iter().copied());
+            let unlit = subtract(damage.iter().copied(), lit.iter().copied());
             Some([lit, unlit])
         })
     }
