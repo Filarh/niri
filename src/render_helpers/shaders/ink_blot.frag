@@ -14,13 +14,18 @@ float niri_spread(vec2 around, float seed);
 
 void main() {
     float r = length(v_local);
+
+    // No lobe gets farther than this: 1.52 at most, see REACH in pool.rs. The corners are past it.
+    if (r >= 1.07 + 0.45 * v_paint.z) {
+        gl_FragColor = vec4(0.0);
+        return;
+    }
     vec2 around = v_local / max(r, 0.001);
 
     // Little drops are held round by their surface.
     float edge = 1.07 + 0.9 * (niri_spread(around, v_paint.y) - 0.5) * v_paint.z;
 
-    // Flat in the middle, like a drop that spreads. The edge is at 1.52 at most: see REACH in
-    // pool.rs.
+    // Flat in the middle, like a drop that spreads.
     float d = r / edge;
     float body = max(1.0 - d * d, 0.0);
     float thickness = v_paint.x * body * (2.0 - body) * v_pigment.z;
