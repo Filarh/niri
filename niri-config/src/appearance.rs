@@ -653,6 +653,16 @@ pub struct InsertHintPart {
     pub gradient: Option<Gradient>,
 }
 
+/// Where the paint of the level meter comes out.
+#[derive(knuffel::DecodeScalar, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LevelMeterFlow {
+    /// Where there's room: all around, or the whole spectrum out of the sides that have it.
+    #[default]
+    Auto,
+    /// Always all around the window.
+    Around,
+}
+
 /// Level meter: wet paint that comes out from under windows with a level set through IPC.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LevelMeter {
@@ -661,6 +671,18 @@ pub struct LevelMeter {
     pub blot_size: f64,
     /// How far out the paint goes at the top of the scale.
     pub reach: f64,
+    /// How far out loud paint runs at most, or for as long as it can be seen.
+    pub max_distance: Option<f64>,
+    /// How much paint there is, 1 for the usual.
+    pub amount: f64,
+    /// How fast it moves and dries, 1 for the usual.
+    pub speed: f64,
+    /// How much it winds along the strokes of the picture, 1 for the usual.
+    pub winding: f64,
+    /// Which sides of a window it comes out of.
+    pub flow: LevelMeterFlow,
+    /// Swap the bass and the highs.
+    pub flip: bool,
     /// Most steps per second of the paint, 0 for no limit.
     pub max_fps: u8,
     /// Color of the bass.
@@ -679,6 +701,12 @@ impl Default for LevelMeter {
             off: false,
             blot_size: 34.,
             reach: 260.,
+            max_distance: None,
+            amount: 1.,
+            speed: 1.,
+            winding: 1.,
+            flow: LevelMeterFlow::Auto,
+            flip: false,
             max_fps: 24,
             low_color: Color::from_rgba8_unpremul(0xc0, 0xc0, 0xc0, 255),
             high_color: Color::from_rgba8_unpremul(0xe0, 0xe0, 0xe0, 255),
@@ -704,9 +732,20 @@ impl MergeWith<LevelMeterPart> for LevelMeter {
             self.off = false;
         }
 
-        merge!((self, part), blot_size, reach);
-        merge_clone!((self, part), max_fps, low_color, high_color, peak_color);
+        merge!((self, part), blot_size, reach, amount, speed, winding, flip);
+        merge_clone!(
+            (self, part),
+            max_fps,
+            flow,
+            low_color,
+            high_color,
+            peak_color
+        );
         merge_clone_opt!((self, part), deep_color);
+        if let Some(x) = part.max_distance {
+            // 0 is for no limit.
+            self.max_distance = (x.0 > 0.).then_some(x.0);
+        }
     }
 }
 
@@ -720,6 +759,18 @@ pub struct LevelMeterPart {
     pub blot_size: Option<FloatOrInt<1, 256>>,
     #[knuffel(child, unwrap(argument))]
     pub reach: Option<FloatOrInt<0, 4096>>,
+    #[knuffel(child, unwrap(argument))]
+    pub max_distance: Option<FloatOrInt<0, 65535>>,
+    #[knuffel(child, unwrap(argument))]
+    pub amount: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
+    pub speed: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
+    pub winding: Option<FloatOrInt<0, 2>>,
+    #[knuffel(child, unwrap(argument))]
+    pub flow: Option<LevelMeterFlow>,
+    #[knuffel(child)]
+    pub flip: Option<Flag>,
     #[knuffel(child, unwrap(argument))]
     pub max_fps: Option<u8>,
     #[knuffel(child)]
@@ -1565,6 +1616,12 @@ mod tests {
                     style "glow"
                     splatter-distance 40
                     reach 300
+                    max-distance 500
+                    amount 1.5
+                    speed 0.5
+                    winding 2
+                    flow "around"
+                    flip
                     max-fps 20
                     peak-color "#ff0000"
                 }
@@ -1576,6 +1633,10 @@ mod tests {
         let meter = config.layout.level_meter;
         assert!(!meter.off);
         assert_eq!(meter.reach, 300.);
+        assert_eq!(meter.max_distance, Some(500.));
+        assert_eq!((meter.amount, meter.speed, meter.winding), (1.5, 0.5, 2.));
+        assert_eq!(meter.flow, LevelMeterFlow::Around);
+        assert!(meter.flip);
         assert_eq!(meter.max_fps, 20);
         assert_eq!(meter.blot_size, LevelMeter::default().blot_size);
         assert_eq!(meter.peak_color, Color::from_rgba8_unpremul(255, 0, 0, 255));

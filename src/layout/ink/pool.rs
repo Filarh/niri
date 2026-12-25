@@ -41,6 +41,8 @@ const CROWDED_RUN: f64 = 0.35;
 const STEER: f64 = 3.5;
 /// How much of where it goes is up to the strokes of the canvas: the rest is where it was pushed.
 const STROKES: f64 = 0.62;
+/// Most of that, however much it may wind: it has to get somewhere.
+const MAX_STROKES: f64 = 0.92;
 
 /// Distance from which on paint leaves a tail, in logical pixels.
 const TAIL_FROM: f64 = 110.;
@@ -164,16 +166,16 @@ impl Blot {
     }
 
     /// Turns it towards the stroke of the canvas that it's on.
-    fn follow(&mut self, dt: f64, grooves: &Grooves, canvas: Size<f64, Logical>) {
+    fn follow(&mut self, dt: f64, grooves: &Grooves, winding: f64, canvas: Size<f64, Logical>) {
         let speed = self.speed();
         if speed < 1. {
             return;
         }
         if let Some((along, clear)) = grooves.along(canvas, self.pos, self.aim) {
             // It winds along the strokes, but doesn't lose its way.
-            let strokes = STROKES * clear;
+            let strokes = (STROKES * winding).min(MAX_STROKES) * clear;
             let to = self.aim.upscale(1. - strokes) + along.upscale(strokes);
-            let turned = 1. - (-STEER * dt).exp();
+            let turned = 1. - (-STEER * winding * dt).exp();
             let velocity = self.velocity.upscale(1. - turned) + to.upscale(speed * turned);
             let length = velocity.x.hypot(velocity.y);
             if length > 0. {
@@ -266,18 +268,20 @@ impl Pool {
 
     /// Advances the paint by `dt` seconds, and lets go of what can't be seen anymore: what has
     /// dried, and what has gone where `canvas` isn't visible.
+    ///
+    /// `grooves` come with how much it winds along them, 1 for the usual.
     pub fn advance(
         &mut self,
         dt: f64,
         canvas: &Visible,
         size: Size<f64, Logical>,
-        grooves: Option<&Grooves>,
+        grooves: Option<(&Grooves, f64)>,
     ) {
         let hurry = CROWDED * self.crowd().powi(2);
         let mut tails = Vec::new();
         self.blots.retain_mut(|blot| {
-            if let Some(grooves) = grooves {
-                blot.follow(dt, grooves, size);
+            if let Some((grooves, winding)) = grooves {
+                blot.follow(dt, grooves, winding, size);
             }
             blot.advance(dt, hurry);
             let seen = blot.wetness() > DRY && canvas.overlaps(blot.area());
@@ -422,10 +426,10 @@ mod tests {
         turned.velocity.y = 10.;
         let mut pool = pool(&[turned]);
         let speed = turned.speed();
-        pool.advance(0.0001, &canvas(1000.), size(), Some(&grooves));
+        pool.advance(0.0001, &canvas(1000.), size(), Some((&grooves, 1.)));
         assert!((pool.blots()[0].speed() - speed).abs() < 1.);
         for _ in 0..12 {
-            pool.advance(1. / 24., &canvas(1000.), size(), Some(&grooves));
+            pool.advance(1. / 24., &canvas(1000.), size(), Some((&grooves, 1.)));
         }
         let velocity = pool.blots()[0].velocity;
         assert!(velocity.y > velocity.x * 0.5 && velocity.x > 0.);

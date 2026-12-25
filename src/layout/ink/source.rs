@@ -3,6 +3,7 @@
 use fastrand::Rng;
 use smithay::utils::{Logical, Point, Rectangle};
 
+use super::outlet::{opening, Outlet, Way, LIP};
 use super::pool::{between, Blot, Pigment, Pool};
 use crate::utils::visible::Visible;
 
@@ -20,8 +21,6 @@ const SEEP: f32 = 1.4;
 const MAX_GATHER: f64 = 0.25;
 /// Value from which on paint runs as far as the canvas can be seen, rather than only so far.
 const RUNS_FROM: f64 = 0.55;
-/// How far out from the outline the canvas has to be visible for paint to come out there.
-const LIP: f64 = 4.;
 
 /// Follows a value and notices its beats. Keeps no time: with no new values, nothing happens.
 #[derive(Debug, Default, Clone, Copy)]
@@ -61,6 +60,19 @@ pub struct Push {
     pub size: f64,
     /// How far out a sound that isn't loud enough to run pushes the paint at most.
     pub reach: f64,
+    /// How far out paint gets at most.
+    pub farthest: f64,
+    /// How much paint there is, 1 for the usual.
+    pub amount: f64,
+}
+
+/// Where the sound of a window comes out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    /// Follow the room next to the window, see [`Outlet`], rather than always go around it.
+    pub by_room: bool,
+    /// Have the highs where the bass is otherwise.
+    pub flipped: bool,
 }
 
 /// How hard a value hits, from 0 to 1. A fast rise adds to a loud value.
@@ -76,7 +88,8 @@ pub struct Sound<'a> {
     /// Different for all values received.
     pub serial: u32,
     pub level: f32,
-    /// Values in [0, 1] of equal stretches of the outline, see [`on_outline()`]. Without them, all
+    /// Values in [0, 1] of equal stretches of the outline, clockwise from the bottom center: the bass
+    /// is there and the highs at the top. Without them, all
     /// of it follows `level`.
     pub profile: &'a [f32],
 }
@@ -88,6 +101,7 @@ pub struct Spill<'a> {
     /// What of the canvas is visible: nothing is spilled elsewhere.
     pub canvas: &'a Visible,
     pub push: Push,
+    pub placement: Placement,
 }
 
 /// The sound of one window.
@@ -98,6 +112,7 @@ pub struct Source {
     beats: [Beat; STRETCHES],
     /// Paint that has gathered in every stretch, up to one spill.
     gathered: [f32; STRETCHES],
+    outlet: Outlet,
 }
 
 impl Source {
@@ -123,10 +138,26 @@ impl Source {
         }
         self.heard = sound.serial;
 
-        for i in 0..STRETCHES {
-            let value = profile_at(sound.profile, i).unwrap_or(sound.level);
+        let way = if to.placement.by_room {
+            self.outlet.find(window, to.canvas)
+        } else {
+            Way::Around
+        };
+        // The two halves of the outline have the same sounds, so one is enough for a path.
+        let stretches = match way {
+            Way::Around => STRETCHES,
+            Way::Along(_) => STRETCHES / 2,
+        };
+        let amount = to.push.amount as f32;
+
+        for i in 0..stretches {
+            let value = |i| profile_at(sound.profile, i).unwrap_or(sound.level);
+            let value = match way {
+                Way::Around => value(i),
+                Way::Along(_) => value(i).max(value(STRETCHES - 1 - i)),
+            };
             let rise = self.beats[i].advance(value);
-            self.gathered[i] += value * value * SEEP * dt.min(MAX_GATHER) as f32;
+            self.gathered[i] += value * value * SEEP * amount * dt.min(MAX_GATHER) as f32;
 
             if rise.is_none() && self.gathered[i] < 1. {
                 continue;
@@ -134,11 +165,23 @@ impl Source {
             self.gathered[i] = to.rng.f32() * 0.5;
 
             let along = (i as f64 + to.rng.f64()) / STRETCHES as f64;
-            let Some((edge, out)) = opening(window, along, to.canvas) else {
+            let place = match &way {
+                Way::Around if to.placement.flipped => opening(window, 0.5 - along, to.canvas),
+                Way::Around => opening(window, along, to.canvas),
+                Way::Along(places) => {
+                    let highs = if to.placement.flipped {
+                        1. - along * 2.
+                    } else {
+                        along * 2.
+                    };
+                    places.get((highs * places.len() as f64) as usize).copied()
+                }
+            };
+            let Some((edge, out)) = place else {
                 continue;
             };
 
-            // The bass is at the bottom, and comes in bigger blots than the highs at the top.
+            // The bass comes in bigger blots than the highs.
             let pitch = 1. - (2. * along - 1.).abs() as f32;
             let pigment = Pigment {
                 pitch,
@@ -162,6 +205,7 @@ impl Spill<'_> {
     ) {
         let varied = between(self.rng, 0.6, 1.25);
         let radius = self.push.size
+            * self.push.amount.sqrt()
             * varied
             * (0.45 + 0.75 * strength)
             * (1.35 - 0.7 * f64::from(pigment.pitch));
@@ -186,7 +230,7 @@ impl Spill<'_> {
         let out = turned(out, between(self.rng, -0.6, 0.6));
         for _ in 0..3 + (strength * 6.) as usize {
             let small = self.rng.f64();
-            let radius = self.push.size * (0.30 - 0.22 * small.sqrt());
+            let radius = self.push.size * self.push.amount.sqrt() * (0.30 - 0.22 * small.sqrt());
             let near =
                 self.push.reach * strength * (0.35 + 0.65 * small) * between(self.rng, 0.6, 1.2);
             let thickness = between(self.rng, 1.1, 1.9);
@@ -228,7 +272,9 @@ impl Spill<'_> {
         let gone = room + radius * 2.;
         let far = gone * between(self.rng, 0.35, 1.);
         let heat = 1. + 0.4 * f64::from(pigment.heat);
-        let distance = (near * heat + (far - near).max(0.) * strong).min(gone);
+        let distance = (near * heat + (far - near).max(0.) * strong)
+            .min(gone)
+            .min(self.push.farthest);
         self.pool.add(Blot::pushed(
             pos,
             direction,
@@ -259,65 +305,9 @@ fn profile_at(profile: &[f32], stretch: usize) -> Option<f32> {
     Some(profile[a] * (1. - t) + profile[(a + 1) % n] * t)
 }
 
-/// Whether paint can come out from under a window anywhere.
-pub fn has_opening(window: Rectangle<f64, Logical>, canvas: &Visible) -> bool {
-    (0..STRETCHES).any(|i| opening(window, i as f64 / STRETCHES as f64, canvas).is_some())
-}
-
-/// Like [`on_outline()`], if the canvas is visible there.
-fn opening(
-    window: Rectangle<f64, Logical>,
-    along: f64,
-    canvas: &Visible,
-) -> Option<(Point<f64, Logical>, Point<f64, Logical>)> {
-    let (edge, out) = on_outline(window, along);
-    canvas
-        .contains(edge + out.upscale(LIP))
-        .then_some((edge, out))
-}
-
-/// The point at a position along the outline in [0, 1), and the direction out of the window there.
-///
-/// Starts at the bottom center and goes clockwise: 0.25 is on the left side and 0.5 at the top.
-fn on_outline(
-    window: Rectangle<f64, Logical>,
-    along: f64,
-) -> (Point<f64, Logical>, Point<f64, Logical>) {
-    let (w, h) = (window.size.w, window.size.h);
-    let mut s = along.rem_euclid(1.) * 2. * (w + h);
-    let sides = [
-        // Length, start, direction, out.
-        (w / 2., (w / 2., h), (-1., 0.), (0., 1.)),
-        (h, (0., h), (0., -1.), (-1., 0.)),
-        (w, (0., 0.), (1., 0.), (0., -1.)),
-        (h, (w, 0.), (0., 1.), (1., 0.)),
-        (w / 2., (w, h), (-1., 0.), (0., 1.)),
-    ];
-    let mut side = sides[0];
-    for next in sides {
-        side = next;
-        if s < side.0 {
-            break;
-        }
-        s -= side.0;
-    }
-    let (_, start, direction, out) = side;
-    let pos = Point::from(start) + Point::from(direction).upscale(s);
-    (window.loc + pos, Point::from(out))
-}
-
 #[cfg(test)]
 mod tests {
     use smithay::utils::Size;
-
-    #[test]
-    fn a_window_that_fills_the_view_has_no_opening() {
-        let view = Rectangle::from_size(Size::from((1000., 600.)));
-        let canvas = Visible::new(view, []);
-        assert!(!has_opening(view, &canvas));
-        let window = Rectangle::new(Point::from((0., 40.)), Size::from((1000., 560.)));
-        assert!(has_opening(window, &canvas));
-    }
 
     use super::*;
 
@@ -329,10 +319,27 @@ mod tests {
         Push {
             size: 30.,
             reach: 200.,
+            farthest: f64::MAX,
+            amount: 1.,
         }
     }
 
+    const AROUND: Placement = Placement {
+        by_room: false,
+        flipped: false,
+    };
+
     fn play(source: &mut Source, canvas: &Visible, levels: &[f32]) -> Pool {
+        play_as(source, canvas, levels, push(), AROUND)
+    }
+
+    fn play_as(
+        source: &mut Source,
+        canvas: &Visible,
+        levels: &[f32],
+        push: Push,
+        placement: Placement,
+    ) -> Pool {
         let mut pool = Pool::default();
         let mut rng = Rng::with_seed(1);
         for (i, level) in levels.iter().enumerate() {
@@ -340,7 +347,8 @@ mod tests {
                 pool: &mut pool,
                 rng: &mut rng,
                 canvas,
-                push: push(),
+                push,
+                placement,
             };
             let sound = Sound {
                 serial: i as u32 + 1,
@@ -358,21 +366,6 @@ mod tests {
 
     fn open_canvas() -> Visible {
         Visible::new(Rectangle::from_size(Size::from((600., 400.))), [window()])
-    }
-
-    #[test]
-    fn the_outline_goes_clockwise_from_the_bottom() {
-        for (along, pos, out) in [
-            (0., (300., 300.), (0., 1.)),
-            (0.25, (100., 200.), (-1., 0.)),
-            (0.5, (300., 100.), (0., -1.)),
-            (0.75, (500., 200.), (1., 0.)),
-            (0.999999, (300., 300.), (0., 1.)),
-        ] {
-            let (p, o) = on_outline(window(), along);
-            assert!((p.x - pos.0).abs() < 0.01 && (p.y - pos.1).abs() < 0.01);
-            assert_eq!(o, Point::from(out));
-        }
     }
 
     #[test]
@@ -431,6 +424,57 @@ mod tests {
         assert!(right > 1200., "{right}");
         // No farther than it takes to be gone under it.
         assert!(left > -100., "{left}");
+    }
+
+    #[test]
+    fn paint_goes_no_farther_than_it_may() {
+        let view = Visible::new(Rectangle::from_size(view_size()), []);
+        let push = Push {
+            farthest: 150.,
+            ..push()
+        };
+        let mut pool = play_as(&mut Source::default(), &view, &[1.], push, AROUND);
+        for _ in 0..24 * 20 {
+            pool.advance(1. / 24., &view, view_size(), None);
+            for blot in pool.blots() {
+                assert!(blot.pos.x < 500. + 151. && blot.pos.y < 300. + 151.);
+            }
+        }
+    }
+
+    #[test]
+    fn more_paint_makes_bigger_blots() {
+        let biggest = |amount| {
+            let push = Push { amount, ..push() };
+            let pool = play_as(&mut Source::default(), &open_canvas(), &[0.4], push, AROUND);
+            pool.blots().iter().map(|b| b.radius).fold(0., f64::max)
+        };
+        assert!((biggest(4.) / biggest(1.) - 2.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_whole_spectrum_comes_out_of_the_side_with_room() {
+        // Room only to the left.
+        let view = Rectangle::from_size(Size::from((510., 310.)));
+        let above = Rectangle::from_size(Size::from((510., 95.)));
+        let canvas = Visible::new(view, [window(), above]);
+        for flipped in [false, true] {
+            let placement = Placement {
+                by_room: true,
+                flipped,
+            };
+            let mut source = Source::default();
+            let pool = play_as(&mut source, &canvas, &[0.2], push(), placement);
+            assert_eq!(pool.blots().len(), STRETCHES / 2);
+            for blot in pool.blots() {
+                // From under the left side.
+                assert!((blot.pos.x - 100.).abs() < 30., "{blot:?}");
+                let up = (300. - blot.pos.y) / 200.;
+                let pitch = f64::from(blot.pigment.pitch);
+                let expected = if flipped { 1. - pitch } else { pitch };
+                assert!((up - expected).abs() < 0.05, "{blot:?}");
+            }
+        }
     }
 
     fn view_size() -> Size<f64, Logical> {

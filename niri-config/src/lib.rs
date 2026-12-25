@@ -1437,6 +1437,12 @@ mod tests {
                     off: false,
                     blot_size: 34.0,
                     reach: 260.0,
+                    max_distance: None,
+                    amount: 1.0,
+                    speed: 1.0,
+                    winding: 1.0,
+                    flow: Auto,
+                    flip: false,
                     max_fps: 24,
                     low_color: Color {
                         r: 0.7529412,

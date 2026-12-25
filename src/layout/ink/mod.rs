@@ -4,6 +4,7 @@
 //! [`Visible`] is what's left: paint only runs, lives and gets drawn there, also behind a
 //! translucent window. With nothing to show this costs nothing, and doesn't ask for frames.
 
+mod outlet;
 mod pool;
 mod source;
 
@@ -11,12 +12,13 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use fastrand::Rng;
-use niri_config::LevelMeter;
+use niri_config::{LevelMeter, LevelMeterFlow};
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
+pub use self::outlet::has_opening;
 use self::pool::{Pool, CREEP, THIN};
-pub use self::source::{has_opening, Sound, Source};
-use self::source::{Push, Spill};
+use self::source::{Placement, Push, Spill};
+pub use self::source::{Sound, Source};
 use crate::render_helpers::canvas_relief::Relief;
 use crate::render_helpers::ink::{InkCanvas, InkRenderElement, Look, Stamp};
 use crate::render_helpers::pace::Pace;
@@ -96,8 +98,9 @@ impl Ink {
                 .iter()
                 .flat_map(|player| player.covers.iter().copied()),
         );
-        let grooves = relief.map(|relief| &*relief.grooves);
-        self.pool.advance(dt, &canvas, view, grooves);
+        let grooves = relief.map(|relief| (&*relief.grooves, config.winding));
+        // Time goes by faster for the paint: it gets as far, and dries when it's there.
+        self.pool.advance(dt * config.speed, &canvas, view, grooves);
 
         if playing {
             let mut to = Spill {
@@ -107,6 +110,12 @@ impl Ink {
                 push: Push {
                     size: config.blot_size,
                     reach: config.reach,
+                    farthest: config.max_distance.unwrap_or(f64::MAX),
+                    amount: config.amount,
+                },
+                placement: Placement {
+                    by_room: config.flow == LevelMeterFlow::Auto,
+                    flipped: config.flip,
                 },
             };
             for player in players.iter_mut() {
