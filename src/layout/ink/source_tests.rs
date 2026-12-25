@@ -196,3 +196,25 @@ fn nothing_comes_out_where_it_cannot_be_seen() {
     stage.step(true, &[note(1, 60., 1.)], [hit; HITS]);
     assert!(stage.film.is_empty());
 }
+
+#[test]
+fn in_a_narrow_gap_a_sound_runs_along_it() {
+    for gap in [10., 50.] {
+        let mut stage = Stage::new((1200., 700.));
+        // Only the gap on the right is open.
+        let open = Rectangle::new(Point::from((800., 0.)), Size::from((gap, 700.)));
+        stage.visible = Visible::new(open, []);
+        for _ in 0..24 {
+            stage.step(true, &[note(1, 60., 0.8)], Default::default());
+        }
+        let (columns, _) = stage.film.size();
+        let (first, last) = stage
+            .film
+            .texels()
+            .enumerate()
+            .filter(|(_, texel)| texel[3] > 0.15)
+            .map(|(i, _)| i / columns)
+            .fold((usize::MAX, 0), |a, y| (a.0.min(y), a.1.max(y)));
+        assert!(last - first > 25, "{gap}: {first} {last}");
+    }
+}

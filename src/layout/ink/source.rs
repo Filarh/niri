@@ -25,6 +25,8 @@ const GUSHES: f64 = 4.;
 const RUSHES: f64 = 1.8;
 /// Strength from which on paint runs as far as the canvas can be seen, rather than only so far.
 const RUNS_FROM: f64 = 0.35;
+/// Room below which paint goes along a gap rather than out, relative to a full blot.
+const NARROW: f64 = 2.2;
 /// How far to the side a spring goes for every semitone that the note bends, in logical pixels.
 const BENDS: f64 = 14.;
 /// Most of that.
@@ -92,6 +94,16 @@ pub struct Spill<'a> {
     pub gushes: &'a mut u32,
 }
 
+/// Which way paint goes from where it comes out.
+#[derive(Debug, Clone, Copy)]
+struct Exit {
+    direction: Point<f64, Logical>,
+    /// How far that can be seen.
+    room: f64,
+    /// Whether it's along a gap.
+    is_gap: bool,
+}
+
 /// Where a note comes out.
 #[derive(Debug, Clone, Copy)]
 struct Spring {
@@ -99,8 +111,7 @@ struct Spring {
     place: Place,
     /// Place in the outline from the bass to the highs.
     along: f64,
-    direction: Point<f64, Logical>,
-    room: f64,
+    exit: Exit,
     held: f64,
     /// Pitch that it bends from.
     center: f64,
@@ -216,25 +227,52 @@ impl Spill<'_> {
         }
     }
 
-    /// The way out with the most room, and how much that is.
-    fn way_out(&self, (edge, out): Place) -> (Point<f64, Logical>, f64) {
+    /// The way out with the most room. In a gap that is too narrow for the paint to go anywhere,
+    /// that's along it.
+    fn way_out(&self, (edge, out): Place) -> Exit {
         let from = edge + out.upscale(LIP);
-        [0., -0.35, 0.35]
-            .map(|lean| {
-                let direction = out + beside(out).upscale(lean);
+        let side = beside(out);
+        let widest = |ways: [Point<f64, Logical>; 3], is_gap| {
+            let mut best = Exit {
+                direction: out,
+                room: 0.,
+                is_gap,
+            };
+            for direction in ways {
                 let direction = direction.downscale(direction.x.hypot(direction.y));
-                // Straight out unless that's a lot shorter.
                 let room = self.canvas.run(from, direction);
-                (direction, room, room * if lean == 0. { 1.3 } else { 1. })
-            })
-            .into_iter()
-            .max_by(|a, b| a.2.total_cmp(&b.2))
-            .map_or((out, 0.), |(direction, room, _)| (direction, room))
+                // The first one unless it's a lot shorter.
+                if room > best.room * 1.3 {
+                    best = Exit {
+                        direction,
+                        room,
+                        is_gap,
+                    };
+                }
+            }
+            best
+        };
+        let lean = side.upscale(0.35);
+        let exit = widest([out, out + lean, out - lean], false);
+        if exit.room > NARROW * self.measure.size {
+            exit
+        } else {
+            widest([side, side.upscale(-1.), out], true)
+        }
     }
 
     /// Whether a sound runs as far as it can be seen: from 0 to 1.
     fn runs(&self, strength: f64) -> f64 {
         ((strength - RUNS_FROM) / (1. - RUNS_FROM)).clamp(0., 1.)
+    }
+
+    /// Where paint drains to: off the canvas, unless it isn't let go that far.
+    fn drains(&self, exit: &Exit, strength: f64) -> Point<f64, Logical> {
+        if self.measure.farthest < exit.room {
+            Point::default()
+        } else {
+            exit.direction.upscale(self.runs(strength).sqrt())
+        }
     }
 
     /// How far a sound gets.
@@ -259,13 +297,11 @@ impl Spill<'_> {
     ) -> Option<Spring> {
         let along = ((note.pitch - LOWEST) / (HIGHEST - LOWEST)).clamp(0., 1.);
         let place = self.place(along, note.id, window, way)?;
-        let (direction, room) = self.way_out(place);
         Some(Spring {
             note: note.id,
             place,
             along,
-            direction,
-            room,
+            exit: self.way_out(place),
             held: 0.,
             center: note.pitch,
             strength: note.strength,
@@ -282,16 +318,23 @@ impl Spill<'_> {
         let bent = ((note.pitch - spring.center) * BENDS).clamp(-BENDS_MOST, BENDS_MOST);
 
         let (edge, out) = spring.place;
-        let side = beside(spring.direction);
+        let exit = spring.exit;
+        let side = beside(exit.direction);
         let radius = self.radius(SPRING, spring.along) * (0.5 + 0.5 * strength);
-        let mut speed = (self.distance(strength, spring.room) * DRAG).min(FASTEST);
-        let mut direction = spring.direction;
-        if spring.held > WHIRLS {
+        let mut speed = (self.distance(strength, exit.room) * DRAG).min(FASTEST);
+        let mut direction = exit.direction;
+        // It goes by for as long as the note does where there's no room for it to stay.
+        let drains = if exit.is_gap {
+            self.drains(&exit, strength)
+        } else {
+            Point::default()
+        };
+        if spring.held > WHIRLS && !exit.is_gap {
             // It stays there from now on, and goes around for as long as the note does.
             let size = self.radius(1., spring.along) * (0.7 + 0.9 * strength);
             let spin = if spring.note % 2 == 0 { 1. } else { -1. };
             let whirl = Whirl {
-                center: edge + spring.direction.upscale(size) + side.upscale(bent),
+                center: edge + exit.direction.upscale(size) + side.upscale(bent),
                 radius: size * 1.25,
                 speed: TURNS * spin * (0.6 + 0.8 * strength),
             };
@@ -303,7 +346,7 @@ impl Spill<'_> {
             pos: edge + out.upscale(radius * 0.4) + side.upscale(bent),
             radius,
             velocity: direction.upscale(speed) + side.upscale(bent * 4.),
-            drains: Point::default(),
+            drains,
             thickness: self.measure.amount.min(1.) * (0.5 + 1.1 * strength),
             pigment: Pigment {
                 pitch: spring.along as f32,
@@ -318,17 +361,16 @@ impl Spill<'_> {
         let Some(place) = self.place(along, *self.gushes, window, way) else {
             return;
         };
-        let (direction, room) = self.way_out(place);
+        let exit = self.way_out(place);
         let radius = self.radius(GUSH, along) * (0.5 + 0.5 * strength);
-        let distance = self.distance(strength, room);
-        // It drains off the canvas unless it isn't let go that far.
-        let ends = self.measure.farthest < room;
-        let drains = if ends { 0. } else { self.runs(strength).sqrt() };
+        let distance = self.distance(strength, exit.room);
         self.film.pour(&Pour {
             pos: place.0 + place.1.upscale(radius * 0.5),
             radius,
-            velocity: direction.upscale((distance * DRAG * RUSHES).min(FASTEST)),
-            drains: direction.upscale(drains),
+            velocity: exit
+                .direction
+                .upscale((distance * DRAG * RUSHES).min(FASTEST)),
+            drains: self.drains(&exit, strength),
             thickness: GUSHES * strength,
             pigment: Pigment {
                 pitch: along as f32,
