@@ -134,7 +134,7 @@ impl Ink {
         }
 
         let blots = self.pool.blots();
-        let areas: Vec<_> = blots.iter().map(|blot| blot.area()).collect();
+        let areas: Vec<_> = blots.iter().map(|blot| blot.bounds()).collect();
         let parts = canvas.around(&areas);
         let strips = canvas.strips(&areas, STRIP);
         let stamps = blots.iter().map(|blot| Stamp {

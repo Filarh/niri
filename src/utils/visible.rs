@@ -119,33 +119,36 @@ impl Visible {
         height: f64,
     ) -> impl Iterator<Item = Rectangle<f64, Logical>> + 'a {
         self.around(areas).flat_map(move |around| {
+            // From left to right, once for all strips.
+            let mut areas: Vec<_> = areas
+                .iter()
+                .filter_map(|area| area.intersection(around))
+                .collect();
+            areas.sort_unstable_by(|a, b| a.loc.x.total_cmp(&b.loc.x));
+
             let count = (around.size.h / height).ceil() as usize;
-            (0..count).flat_map(move |i| {
+            let mut strips: Vec<Rectangle<f64, Logical>> = Vec::new();
+            for i in 0..count {
                 let y = i as f64 * height;
                 let strip = Rectangle::new(
                     around.loc + Point::from((0., y)),
                     Size::from((around.size.w, height.min(around.size.h - y))),
                 );
-                let mut spans: Vec<_> = areas
-                    .iter()
-                    .filter_map(|area| area.intersection(strip))
-                    .map(|area| (area.loc.x, area.loc.x + area.size.w))
-                    .collect();
-                spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-                spans.dedup_by(|next, last| {
-                    let touches = next.0 <= last.1;
-                    if touches {
-                        last.1 = last.1.max(next.1);
+                let first = strips.len();
+                for area in areas.iter().filter(|area| area.overlaps(strip)) {
+                    let (from, to) = (area.loc.x, area.loc.x + area.size.w);
+                    match strips[first..].last_mut() {
+                        Some(last) if from <= last.loc.x + last.size.w => {
+                            last.size.w = last.size.w.max(to - last.loc.x);
+                        }
+                        _ => strips.push(Rectangle::new(
+                            Point::from((from, strip.loc.y)),
+                            Size::from((to - from, strip.size.h)),
+                        )),
                     }
-                    touches
-                });
-                spans.into_iter().map(move |(from, to)| {
-                    Rectangle::new(
-                        Point::from((from, strip.loc.y)),
-                        Size::from((to - from, strip.size.h)),
-                    )
-                })
-            })
+                }
+            }
+            strips
         })
     }
 }

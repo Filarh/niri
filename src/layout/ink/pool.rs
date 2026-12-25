@@ -186,6 +186,20 @@ impl Blot {
         )
     }
 
+    /// Where it gets drawn, and how far the paint creeps from there. Closer than [`Self::area()`],
+    /// which is the same in all directions.
+    pub fn bounds(&self) -> Rectangle<f64, Logical> {
+        // Around an ellipse, which is what the lobes stay in.
+        let axis = self.axis();
+        let across = self.radius * REACH;
+        let along = across * self.stretch();
+        let reach = |along_axis: f64, across_axis: f64| {
+            (along * along_axis).hypot(across * across_axis) + CREEP
+        };
+        let reach = Point::from((reach(axis.x, axis.y), reach(axis.y, axis.x)));
+        Rectangle::from_extremities(self.pos - reach, self.pos + reach)
+    }
+
     /// Turns it towards the stroke of the canvas that it's on.
     fn follow(&mut self, dt: f64, grooves: &Grooves, winding: f64, canvas: Size<f64, Logical>) {
         let speed = self.speed();
@@ -339,6 +353,8 @@ pub fn between(rng: &mut Rng, from: f64, to: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::TAU;
+
     use super::*;
 
     fn size() -> Size<f64, Logical> {
@@ -454,6 +470,32 @@ mod tests {
         }
         let velocity = pool.blots()[0].velocity;
         assert!(velocity.y > velocity.x * 0.5 && velocity.x > 0.);
+    }
+
+    #[test]
+    fn paint_is_drawn_within_its_bounds() {
+        let mut slanted = blot(100., 900.).in_lane();
+        slanted.velocity = Point::from((slanted.speed() * 0.6, slanted.speed() * -0.8));
+        let bounds = slanted.bounds();
+        let (axis, across) = (slanted.axis(), Point::from((0.8, 0.6)));
+        let (mut nearest, count) = (f64::MAX, 360);
+        for i in 0..count {
+            let (sin, cos) = (f64::from(i) / f64::from(count) * TAU).sin_cos();
+            let reach = slanted.radius * REACH;
+            let edge = slanted.pos
+                + axis.upscale(cos * reach * slanted.stretch())
+                + across.upscale(sin * reach);
+            let to_side = [
+                edge.x - bounds.loc.x,
+                bounds.loc.x + bounds.size.w - edge.x,
+                edge.y - bounds.loc.y,
+                bounds.loc.y + bounds.size.h - edge.y,
+            ];
+            nearest = to_side.into_iter().fold(nearest, f64::min);
+        }
+        assert!((nearest - CREEP).abs() < 0.1);
+        assert!(slanted.area().contains_rect(bounds));
+        assert!(bounds.size.w < slanted.area().size.w * 0.8);
     }
 
     #[test]
