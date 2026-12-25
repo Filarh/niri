@@ -10,6 +10,7 @@ use smithay::backend::renderer::utils::{CommitCounter, DamageSet, OpaqueRegions}
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
+use super::background_effect::{bind_mask, unbind_mask, Header};
 use super::damage::ExtraDamage;
 use super::renderer::{AsGlesFrame as _, NiriRenderer};
 use super::shaders::{mat3_uniform, Shaders};
@@ -28,6 +29,8 @@ pub struct ClippedSurfaceRenderElement<R: NiriRenderer> {
     scale: f32,
     /// How much text looks painted; needs the program from `oil_text_shader()`.
     oil_text: Option<f32>,
+    /// This is a header that blends into the content; needs the program from `header_shader()`.
+    header: Option<Header>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -52,11 +55,17 @@ impl<R: NiriRenderer> ClippedSurfaceRenderElement<R> {
             geometry,
             scale: scale.x as f32,
             oil_text: None,
+            header: None,
         }
     }
 
     pub fn with_oil_text(mut self, oil_text: f32) -> Self {
         self.oil_text = Some(oil_text);
+        self
+    }
+
+    pub fn with_header(mut self, header: Header) -> Self {
+        self.header = Some(header);
         self
     }
 
@@ -122,7 +131,32 @@ impl<R: NiriRenderer> ClippedSurfaceRenderElement<R> {
             uniforms.push(Uniform::new("niri_texel", (1. / buf_size).to_array()));
             uniforms.push(Uniform::new("oil_text", oil_text));
         }
+        if let Some(header) = &self.header {
+            uniforms.push(Uniform::new("niri_content", 1i32));
+            uniforms.push(mat3_uniform("geo_to_content", header.content.geo_to_mask));
+            uniforms.push(Uniform::new("header_height", header.height as f32));
+        }
         uniforms
+    }
+
+    fn set_up(&self, frame: &mut GlesFrame<'_, '_>) -> Result<(), GlesError> {
+        if let Some(header) = &self.header {
+            bind_mask(frame, &header.content)?;
+        }
+        frame.override_default_tex_program(self.program.clone(), self.compute_uniforms());
+        Ok(())
+    }
+
+    fn clean_up(&self, frame: &mut GlesFrame<'_, '_>) -> Result<(), GlesError> {
+        frame.clear_tex_program_override();
+        if self.header.is_some() {
+            unbind_mask(frame)?;
+        }
+        Ok(())
+    }
+
+    pub fn header_shader(renderer: &mut R) -> Option<&GlesTexProgram> {
+        Shaders::get(renderer).clipped_surface_header.as_ref()
     }
 
     pub fn shader(renderer: &mut R) -> Option<&GlesTexProgram> {
@@ -154,10 +188,26 @@ impl<R: NiriRenderer> ClippedSurfaceRenderElement<R> {
         }
     }
 
+    /// Areas that aren't fully inside the shape.
     fn rounded_corners(
         geo: Rectangle<f64, Logical>,
         corner_radius: CornerRadius,
     ) -> [Rectangle<f64, Logical>; 4] {
+        if corner_radius.painted {
+            // All edges are ragged, not only the corners.
+            let reach = f64::from(corner_radius.painted_reach());
+            let across = Size::from((geo.size.w, reach.min(geo.size.h)));
+            let down = Size::from((reach.min(geo.size.w), geo.size.h));
+            let to_right = Point::from((geo.size.w - down.w, 0.));
+            let to_bottom = Point::from((0., geo.size.h - across.h));
+            return [
+                Rectangle::new(geo.loc, across),
+                Rectangle::new(geo.loc + to_right, down),
+                Rectangle::new(geo.loc + to_bottom, across),
+                Rectangle::new(geo.loc, down),
+            ];
+        }
+
         let top_left = corner_radius.top_left as f64;
         let top_right = corner_radius.top_right as f64;
         let bottom_right = corner_radius.bottom_right as f64;
@@ -280,7 +330,7 @@ impl RenderElement<GlesRenderer> for ClippedSurfaceRenderElement<GlesRenderer> {
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        frame.override_default_tex_program(self.program.clone(), self.compute_uniforms());
+        self.set_up(frame)?;
         RenderElement::<GlesRenderer>::draw(
             &self.inner,
             frame,
@@ -290,7 +340,7 @@ impl RenderElement<GlesRenderer> for ClippedSurfaceRenderElement<GlesRenderer> {
             opaque_regions,
             cache,
         )?;
-        frame.clear_tex_program_override();
+        self.clean_up(frame)?;
         Ok(())
     }
 
@@ -313,11 +363,9 @@ impl<'render> RenderElement<TtyRenderer<'render>>
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), TtyRendererError<'render>> {
-        frame
-            .as_gles_frame()
-            .override_default_tex_program(self.program.clone(), self.compute_uniforms());
+        self.set_up(frame.as_gles_frame())?;
         RenderElement::draw(&self.inner, frame, src, dst, damage, opaque_regions, cache)?;
-        frame.as_gles_frame().clear_tex_program_override();
+        self.clean_up(frame.as_gles_frame())?;
         Ok(())
     }
 

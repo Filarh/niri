@@ -18,6 +18,8 @@ pub struct Shaders {
     pub clipped_surface: Option<GlesTexProgram>,
     /// `clipped_surface` with text painted with a brush.
     pub clipped_surface_oil_text: Option<GlesTexProgram>,
+    /// `clipped_surface` for a header that blends into the content below it.
+    pub clipped_surface_header: Option<GlesTexProgram>,
     pub postprocess_and_clip: Option<GlesTexProgram>,
     /// `postprocess_and_clip` additionally masked by the alpha of the `niri_mask` texture, and
     /// painted in along brush strokes by `niri_reveal`.
@@ -188,6 +190,30 @@ impl Shaders {
             })
             .ok();
 
+        let clipped_surface_header = renderer
+            .compile_custom_texture_shader(
+                [
+                    include_str!("clipped_surface.frag")
+                        .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_HEADER"),
+                    include_str!("rounding_alpha.frag").to_owned(),
+                    "\nvec4 postprocess(vec4 color) { return color; }".to_owned(),
+                ]
+                .concat(),
+                &[
+                    UniformName::new("niri_scale", UniformType::_1f),
+                    UniformName::new("geo_size", UniformType::_2f),
+                    UniformName::new("corner_radius", UniformType::_4f),
+                    UniformName::new("input_to_geo", UniformType::Matrix3x3),
+                    UniformName::new("niri_content", UniformType::_1i),
+                    UniformName::new("geo_to_content", UniformType::Matrix3x3),
+                    UniformName::new("header_height", UniformType::_1f),
+                ],
+            )
+            .map_err(|err| {
+                warn!("error compiling clipped surface header shader: {err:?}");
+            })
+            .ok();
+
         let postprocess_and_clip = renderer
             .compile_custom_texture_shader(
                 concat!(
@@ -302,6 +328,7 @@ impl Shaders {
             shadow,
             clipped_surface,
             clipped_surface_oil_text,
+            clipped_surface_header,
             postprocess_and_clip,
             postprocess_clip_and_mask,
             postprocess_clip_and_reveal,

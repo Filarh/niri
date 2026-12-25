@@ -67,6 +67,7 @@ oil {
     // off
     radius 8
     brush 1.0
+    letters 0.6
     max-fps 15
     mask-threshold 0.1
     reveal-ms 300
@@ -477,6 +478,7 @@ oil {
     // off
     radius 8
     brush 1.0
+    letters 0.6
     max-fps 15
     mask-threshold 0.1
     reveal-ms 300
@@ -523,6 +525,21 @@ Set to `0` for flat strokes.
 ```kdl
 oil {
     brush 1.0
+}
+```
+
+#### `letters`
+
+How visible text behind a surface stays, from `0` to `1`.
+
+Text is too thin for brush strokes, and would turn into blots of its color.
+Instead, niri takes it out of the picture and sketches some of it back with a dry brush, mostly around the center of the painting, so that it doesn't compete with the text in front.
+
+Set to `0` to treat text like the rest of the picture, which is slightly cheaper.
+
+```kdl
+oil {
+    letters 0.6
 }
 ```
 

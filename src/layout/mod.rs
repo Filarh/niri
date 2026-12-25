@@ -59,7 +59,7 @@ use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::scrolling::ScrollDirection;
 use crate::niri_render_elements;
-use crate::render_helpers::background_effect::BackgroundEffectElement;
+use crate::render_helpers::background_effect::{BackgroundEffectElement, Header};
 use crate::render_helpers::offscreen::OffscreenData;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::snapshot::RenderSnapshot;
@@ -197,6 +197,15 @@ pub trait LayoutElement {
         push: &mut dyn FnMut(LayoutElementRenderElement<R>),
     ) {
         let _ = (ctx, location, scale, alpha, xray_pos, push);
+    }
+
+    /// Finds the header that the client draws above the main surface, if any.
+    fn header(
+        &self,
+        _renderer: &mut GlesRenderer,
+        _geometry: Rectangle<f64, Logical>,
+    ) -> Option<Header> {
+        None
     }
 
     /// Renders the background effect behind the main surface of the element.

@@ -1,5 +1,5 @@
 use niri_config::utils::MergeWith as _;
-use niri_config::{Config, LayerRule};
+use niri_config::{Config, CornerRadius, LayerRule};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::Kind;
 use smithay::desktop::{LayerSurface, PopupKind, PopupManager};
@@ -12,6 +12,7 @@ use crate::animation::Clock;
 use crate::layout::shadow::Shadow;
 use crate::niri_render_elements;
 use crate::render_helpers::background_effect::BackgroundEffectElement;
+use crate::render_helpers::clipped_surface::ClippedSurfaceRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -68,6 +69,7 @@ pub struct MappedLayer {
 niri_render_elements! {
     LayerSurfaceRenderElement<R> => {
         Wayland = WaylandSurfaceRenderElement<R>,
+        ClippedSurface = ClippedSurfaceRenderElement<R>,
         SolidColor = SolidColorRenderElement,
         Shadow = ShadowRenderElement,
         BackgroundEffect = BackgroundEffectElement,
@@ -248,6 +250,11 @@ impl MappedLayer {
             // Layer surfaces don't have extra geometry like windows.
             let buf_pos = location;
 
+            let geo = location.to_physical_precise_round(scale).to_logical(scale);
+            let geo = Rectangle::new(geo, self.block_out_buffer.size());
+            let radius = self.rules.geometry_corner_radius.unwrap_or_default();
+            let clip = painted_clip(ctx.renderer, scale, geo, radius);
+
             push_elements_from_surface_tree(
                 ctx.renderer,
                 surface,
@@ -255,7 +262,7 @@ impl MappedLayer {
                 scale,
                 alpha,
                 Kind::ScanoutCandidate,
-                &mut |elem| push(elem.into()),
+                &mut |elem| push(clip(elem)),
             );
         }
 
@@ -323,6 +330,9 @@ impl MappedLayer {
             let surface = popup.wl_surface();
             let popup_geo = popup.geometry();
             let surface_loc = location + (offset - popup_geo.loc).to_f64();
+            let geometry = Rectangle::new(location + offset.to_f64(), popup_geo.size.to_f64());
+            let radius = popup_rules.geometry_corner_radius.unwrap_or_default();
+            let clip = painted_clip(ctx.renderer, scale, geometry, radius);
 
             push_elements_from_surface_tree(
                 ctx.renderer,
@@ -331,10 +341,9 @@ impl MappedLayer {
                 scale,
                 alpha,
                 Kind::ScanoutCandidate,
-                &mut |elem| push(elem.into()),
+                &mut |elem| push(clip(elem)),
             );
 
-            let geometry = Rectangle::new(location + offset.to_f64(), popup_geo.size.to_f64());
             let surface_off = popup_geo.loc.upscale(-1).to_f64();
             let surface_anim_scale = Scale::from(1.);
             let mut effect = popup_rules.background_effect;
@@ -354,7 +363,7 @@ impl MappedLayer {
                 surface_anim_scale,
                 self.blur_config,
                 self.oil_config,
-                popup_rules.geometry_corner_radius.unwrap_or_default(),
+                radius,
                 effect,
                 false,
                 xray_pos,
@@ -362,6 +371,29 @@ impl MappedLayer {
                 &mut |elem| push(elem.into()),
             );
         }
+    }
+}
+
+/// Returns a function that cuts elements of a surface to painted edges.
+///
+/// Round corners aren't cut, since clients are expected to have drawn them.
+fn painted_clip<R: NiriRenderer>(
+    renderer: &mut R,
+    scale: Scale<f64>,
+    geo: Rectangle<f64, Logical>,
+    radius: CornerRadius,
+) -> impl Fn(WaylandSurfaceRenderElement<R>) -> LayerSurfaceRenderElement<R> {
+    let radius = radius.fit_to(geo.size.w as f32, geo.size.h as f32);
+    let shader = radius
+        .painted
+        .then(|| ClippedSurfaceRenderElement::shader(renderer).cloned())
+        .flatten();
+
+    move |elem| match &shader {
+        Some(shader) if ClippedSurfaceRenderElement::will_clip(&elem, scale, geo, radius) => {
+            ClippedSurfaceRenderElement::new(elem, scale, geo, shader.clone(), radius).into()
+        }
+        _ => elem.into(),
     }
 }
 

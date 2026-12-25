@@ -94,7 +94,7 @@ void main() {
             //
             // GTK seems to call blurring separately for the rect and for the 4 corners:
             // https://gitlab.gnome.org/GNOME/gtk/-/blob/gtk-4-16/gsk/gpu/shaders/gskgpuboxshadow.glsl
-            corner_radius.x
+            abs(corner_radius.x)
         );
     }
     color = color * shadow_value;

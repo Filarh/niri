@@ -847,6 +847,18 @@ window-rule {
 }
 ```
 
+<sup>Since: next release</sup> Add `painted=true` to have ragged edges, as if left by a brush, instead of straight edges with round corners.
+The radius is then how far in the brush leaves gaps.
+The window (with [`clip-to-geometry true`](#clip-to-geometry)), its border, focus ring, shadow and background effect all follow the same edges.
+If the window has a header in a surface of its own, like the ones that Alacritty and other winit applications draw, the header also blends into the color of the content below it.
+
+```kdl
+window-rule {
+    geometry-corner-radius 14 painted=true
+    clip-to-geometry true
+}
+```
+
 This way, you can match GTK 3 applications which have square bottom corners:
 
 ![A screenshot showing a window with only the top corners rounded](./img/different-corner-radius.png)

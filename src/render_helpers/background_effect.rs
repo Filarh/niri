@@ -570,6 +570,52 @@ fn mask_source(
     })
 }
 
+/// A header drawn by a client in a surface of its own, above the main surface.
+#[derive(Debug, Clone)]
+pub struct Header {
+    /// Contents of the main surface.
+    pub content: EffectMask,
+    /// Height of the header in logical pixels.
+    pub height: f64,
+}
+
+impl Header {
+    /// Finds the header of a window with the given main surface.
+    ///
+    /// `surface_off` is the offset of the main surface from `geometry`.
+    pub fn find(
+        renderer: &mut GlesRenderer,
+        geometry: Rectangle<f64, Logical>,
+        surface: &WlSurface,
+        surface_off: Point<f64, Logical>,
+    ) -> Option<Self> {
+        // The window extends above its main surface only when there's something else there.
+        if surface_off.y <= 0. {
+            return None;
+        }
+
+        with_states(surface, |states| {
+            let size = {
+                let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
+                let view = data.lock().unwrap().view()?;
+                view.dst.to_f64()
+            };
+            let surface_geo = Rectangle::new(surface_off, size);
+            let source = mask_source(renderer, states, geometry.loc, surface_geo, Scale::from(1.))?;
+            Some(Self {
+                content: source.mask_for(geometry, 0.),
+                height: surface_off.y,
+            })
+        })
+    }
+
+    /// Whether an element is the header, rather than some other part of the window.
+    pub fn is(&self, elem: Rectangle<f64, Logical>, window: Rectangle<f64, Logical>) -> bool {
+        let bottom = elem.loc.y + elem.size.h - window.loc.y;
+        (bottom - self.height).abs() <= 1. && elem.size.w >= window.size.w * 0.9
+    }
+}
+
 /// Per-surface background effect stored in its data map.
 struct SurfaceBackgroundEffect(Mutex<BackgroundEffect>);
 

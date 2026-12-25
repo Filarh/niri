@@ -187,7 +187,10 @@ impl LevelMeterRenderElement {
             Rc::new([
                 mat3_uniform("input_to_geo", input_to_geo),
                 Uniform::new("win_size", geo_size.to_array()),
-                Uniform::new("win_radius", <[f32; 4]>::from(window_corner_radius)),
+                Uniform::new(
+                    "win_radius",
+                    <[f32; 4]>::from(window_corner_radius).map(f32::abs),
+                ),
                 Uniform::new("style", style),
                 Uniform::new("width", visual.width),
                 Uniform::new("glow_width", visual.glow_width),

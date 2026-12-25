@@ -195,6 +195,9 @@ layer-rule {
 }
 ```
 
+<sup>Since: next release</sup> With `painted=true`, the edges of the surface itself become ragged, as if painted with a brush.
+See [the window rule](./Configuration:-Window-Rules.md#geometry-corner-radius).
+
 #### `place-within-backdrop`
 
 <sup>Since: 25.05</sup>

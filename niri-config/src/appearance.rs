@@ -146,15 +146,20 @@ pub struct CornerRadius {
     pub top_right: f32,
     pub bottom_right: f32,
     pub bottom_left: f32,
+    /// Edges are ragged, as if left by a brush, rather than straight with round corners. The
+    /// radius is then how far in the brush leaves gaps.
+    pub painted: bool,
 }
 
+/// The form that shaders take, where painted edges have negative radii.
 impl From<CornerRadius> for [f32; 4] {
     fn from(value: CornerRadius) -> Self {
+        let sign = if value.painted { -1. } else { 1. };
         [
-            value.top_left,
-            value.top_right,
-            value.bottom_right,
-            value.bottom_left,
+            sign * value.top_left,
+            sign * value.top_right,
+            sign * value.bottom_right,
+            sign * value.bottom_left,
         ]
     }
 }
@@ -166,6 +171,7 @@ impl From<f32> for CornerRadius {
             top_right: value,
             bottom_right: value,
             bottom_left: value,
+            painted: false,
         }
     }
 }
@@ -190,6 +196,7 @@ impl CornerRadius {
             top_right: self.top_right * reduction,
             bottom_right: self.bottom_right * reduction,
             bottom_left: self.bottom_left * reduction,
+            painted: self.painted,
         }
     }
 
@@ -224,7 +231,14 @@ impl CornerRadius {
             top_right: self.top_right * scale,
             bottom_right: self.bottom_right * scale,
             bottom_left: self.bottom_left * scale,
+            painted: self.painted,
         }
+    }
+
+    /// How far in from the edges the shape can be not fully opaque; only for painted edges.
+    pub fn painted_reach(self) -> f32 {
+        // The largest that niri_painted_alpha() in rounding_alpha.frag can reach.
+        self.top_left * 2.
     }
 }
 
@@ -1060,6 +1074,7 @@ where
             top_right: top_left,
             bottom_right: top_left,
             bottom_left: top_left,
+            painted: false,
         };
 
         if let Some(val) = iter_args.next() {
@@ -1086,7 +1101,11 @@ where
         }
 
         // Check for unexpected properties and children.
-        for name in node.properties.keys() {
+        for (name, val) in &node.properties {
+            if &***name == "painted" {
+                rv.painted = knuffel::traits::DecodeScalar::decode(val, ctx)?;
+                continue;
+            }
             ctx.emit_error(DecodeError::unexpected(
                 name,
                 "property",
@@ -1161,6 +1180,7 @@ pub struct Oil {
     pub sharpness: f64,
     pub downsample: u8,
     pub brush: f64,
+    pub letters: f64,
     pub levels: u8,
     pub max_fps: u8,
     pub mask_threshold: f64,
@@ -1179,6 +1199,7 @@ impl Default for Oil {
             sharpness: 12.,
             downsample: 2,
             brush: 1.,
+            letters: 0.6,
             levels: 0,
             max_fps: 15,
             mask_threshold: 0.1,
@@ -1205,6 +1226,8 @@ pub struct OilPart {
     pub downsample: Option<u8>,
     #[knuffel(child, unwrap(argument))]
     pub brush: Option<FloatOrInt<0, 10>>,
+    #[knuffel(child, unwrap(argument))]
+    pub letters: Option<FloatOrInt<0, 1>>,
     #[knuffel(child, unwrap(argument))]
     pub levels: Option<u8>,
     #[knuffel(child, unwrap(argument))]
@@ -1235,6 +1258,7 @@ impl MergeWith<OilPart> for Oil {
             (self, part),
             sharpness,
             brush,
+            letters,
             mask_threshold,
             overview_backdrop,
             overview_workspaces,
@@ -1665,6 +1689,27 @@ mod tests {
     }
 
     #[test]
+    fn parse_painted_corner_radius() {
+        let config = Config::parse_mem(
+            "window-rule { geometry-corner-radius 14 painted=true; }
+             window-rule { geometry-corner-radius 1 2 3 4; }",
+        )
+        .unwrap();
+        let radius = |i: usize| config.window_rules[i].geometry_corner_radius.unwrap();
+
+        assert_eq!(<[f32; 4]>::from(radius(0)), [-14.; 4]);
+        assert_eq!(<[f32; 4]>::from(radius(1)), [1., 2., 3., 4.]);
+        // Helpers keep the edges painted.
+        assert!(
+            radius(0)
+                .expanded_by(2.)
+                .fit_to(20., 20.)
+                .scaled_by(0.5)
+                .painted
+        );
+    }
+
+    #[test]
     fn parse_oil() {
         let config = Config::parse_mem(
             r##"
@@ -1674,6 +1719,7 @@ mod tests {
                 sharpness 10.5
                 downsample 1
                 brush 0.5
+                letters 0.25
                 levels 8
                 max-fps 0
                 mask-threshold 0.25
@@ -1707,6 +1753,7 @@ mod tests {
                 sharpness: 10.5,
                 downsample: 1,
                 brush: 0.5,
+                letters: 0.25,
                 levels: 8,
                 max_fps: 0,
                 mask_threshold: 0.25,

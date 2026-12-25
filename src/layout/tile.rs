@@ -1206,6 +1206,15 @@ impl<W: LayoutElement> Tile<W> {
             let radius = radius.fit_to(window_size.w as f32, window_size.h as f32);
 
             let clip_shader = ClippedSurfaceRenderElement::shader(ctx.renderer).cloned();
+            // Painted windows don't have a hard line below the header either.
+            let header = (clip_to_geometry && radius.painted)
+                .then(|| {
+                    let shader =
+                        ClippedSurfaceRenderElement::header_shader(ctx.renderer).cloned()?;
+                    let header = self.window.header(ctx.renderer.as_gles_renderer(), geo)?;
+                    Some((shader, header))
+                })
+                .flatten();
             let oil_text = self.oil_text();
             let oil_text_shader = (oil_text > 0.)
                 .then(|| ClippedSurfaceRenderElement::oil_text_shader(ctx.renderer).cloned())
@@ -1223,6 +1232,21 @@ impl<W: LayoutElement> Tile<W> {
                         return ClippedSurfaceRenderElement::new(elem, scale, geo, shader, radius)
                             .with_oil_text(oil_text)
                             .into();
+                    }
+
+                    if let Some((shader, header)) = &header {
+                        let elem_geo = elem.geometry(scale).to_f64().to_logical(scale);
+                        if header.is(elem_geo, geo) {
+                            return ClippedSurfaceRenderElement::new(
+                                elem,
+                                scale,
+                                geo,
+                                shader.clone(),
+                                radius,
+                            )
+                            .with_header(header.clone())
+                            .into();
+                        }
                     }
 
                     // If we should clip to geometry, render a clipped window.

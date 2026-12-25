@@ -1692,6 +1692,7 @@ mod tests {
                 sharpness: 12.0,
                 downsample: 2,
                 brush: 1.0,
+                letters: 0.6,
                 levels: 0,
                 max_fps: 15,
                 mask_threshold: 0.1,

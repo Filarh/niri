@@ -33,6 +33,33 @@ uniform mat3 geo_to_mask;
 uniform float mask_threshold;
 #endif
 
+#if defined(NIRI_HEADER)
+// The surface right below this one, whose color this one takes on towards its bottom.
+uniform sampler2D niri_content;
+uniform mat3 geo_to_content;
+uniform float header_height;
+
+float niri_edge_noise(vec2 p);
+
+vec3 blend_header(vec3 color, vec2 coords_geo) {
+    float x = coords_geo.x * geo_size.x;
+    float y = coords_geo.y * geo_size.y;
+
+    // Strokes of the two colors reach into each other.
+    float bristle = niri_edge_noise(vec2(x / 46.0, y * 0.7));
+    float sway = niri_edge_noise(vec2(x / 90.0, 5.0));
+    float t = y / header_height + (bristle - 0.5) * 0.20 + (sway - 0.5) * 0.16;
+    // Only the content's color is left where the two meet.
+    float ratio = max(smoothstep(0.40, 1.0, t), smoothstep(header_height - 3.0, header_height, y));
+    if (ratio <= 0.0)
+        return color;
+
+    vec2 below = vec2(coords_geo.x, (header_height + 1.5) / geo_size.y);
+    vec4 content = texture2D(niri_content, (geo_to_content * vec3(below, 1.0)).xy);
+    return mix(color, content.rgb / max(content.a, 0.01), ratio * step(0.01, content.a));
+}
+#endif
+
 #if defined(NIRI_REVEAL)
 // How much of the effect is painted: 0 is nothing, 1 is everything. In between, pixels get
 // painted along brush strokes rather than uniformly fading in.
@@ -85,6 +112,10 @@ void main() {
 #endif
 
     color = postprocess(color);
+
+#if defined(NIRI_HEADER)
+    color.rgb = blend_header(color.rgb / max(color.a, 0.01), coords_geo.xy) * color.a;
+#endif
 
     if (coords_geo.x < 0.0 || 1.0 < coords_geo.x || coords_geo.y < 0.0 || 1.0 < coords_geo.y) {
         // Clip outside geometry.

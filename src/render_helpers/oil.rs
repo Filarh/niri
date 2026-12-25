@@ -3,7 +3,9 @@
 //! 1. Downsample the source.
 //! 2. Compute its structure tensor, smooth it, and derive the flow of the picture and where it has
 //!    detail. These passes run at a quarter of the resolution, so they are nearly free.
-//! 3. Paint: an underpainting, then layers of curved strokes, from long and wide ones everywhere to
+//! 3. Text would smear into blots of its color, so it's taken out of the picture that the strokes are
+//!    planned on, and some of it is sketched back over them with a dry brush.
+//! 4. Paint: an underpainting, then layers of curved strokes, from long and wide ones everywhere to
 //!    finer ones only where there is detail.
 //!
 //! Strokes are strips of triangles placed and bent along the flow by the vertex shader, so a pixel
@@ -38,6 +40,8 @@ const SEGMENTS: u16 = 6;
 const STROKE_VERTICES: u16 = (SEGMENTS + 1) * 2;
 /// Strokes per draw call, so that vertex indices fit into 16 bits.
 const BATCH: u16 = 4096;
+/// Size in pixels of the tiles that text is painted in.
+const LETTERS_TILE: (u32, u32) = (32, 16);
 /// Integers up to this are exact in highp floats, for the scattered stroke order.
 const MAX_EXACT: u32 = 1 << 24;
 /// Shortest time between recomputes per painted pixel, so that a big window with something moving
@@ -210,6 +214,12 @@ struct OilTextures {
     tensor: GlesTexture,
     /// Smoothed orientation, anisotropy and detail.
     tfm: GlesTexture,
+    /// Lightest and darkest source pixels, to tell text from its background.
+    light: GlesTexture,
+    dark: GlesTexture,
+    /// Color of the text, and where it is: raw, and with stray marks left out.
+    ink: GlesTexture,
+    region: GlesTexture,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -220,6 +230,8 @@ pub struct OilOptions {
     pub brush: f64,
     /// Length of the strokes relative to the default.
     pub stroke: f64,
+    /// How visible text stays; 0 treats it like the rest of the picture.
+    pub letters: f64,
 }
 
 impl Default for OilOptions {
@@ -234,6 +246,7 @@ impl From<niri_config::Oil> for OilOptions {
             radius: config.radius,
             brush: config.brush,
             stroke: 1.,
+            letters: config.letters,
         }
     }
 }
@@ -248,6 +261,11 @@ struct OilProgramInner {
     tfm: PassProgram,
     copy: PassProgram,
     stroke: StrokeProgram,
+    extreme: PassProgram,
+    ink: PassProgram,
+    region: PassProgram,
+    clean: PassProgram,
+    letters: LettersProgram,
     /// Atlas of brush strokes.
     atlas: ffi::types::GLuint,
     /// Vertices and indices of a batch of strokes.
@@ -262,6 +280,25 @@ struct PassProgram {
     uniform_tex: ffi::types::GLint,
     uniform_texel: ffi::types::GLint,
     uniform_offset: ffi::types::GLint,
+    uniform_pick: ffi::types::GLint,
+    uniform_light: ffi::types::GLint,
+    uniform_dark: ffi::types::GLint,
+    uniform_ink: ffi::types::GLint,
+    attrib_vert: ffi::types::GLint,
+}
+
+/// Paints text in tiles, which reuse the strips of the strokes.
+#[derive(Debug)]
+struct LettersProgram {
+    program: ffi::types::GLuint,
+    uniform_tex: ffi::types::GLint,
+    uniform_clean: ffi::types::GLint,
+    uniform_ink: ffi::types::GLint,
+    uniform_brushes: ffi::types::GLint,
+    uniform_size: ffi::types::GLint,
+    uniform_grid: ffi::types::GLint,
+    uniform_first: ffi::types::GLint,
+    uniform_amount: ffi::types::GLint,
     attrib_vert: ffi::types::GLint,
 }
 
@@ -293,6 +330,10 @@ impl PassProgram {
             uniform_tex: gl.GetUniformLocation(program, c"tex".as_ptr()),
             uniform_texel: gl.GetUniformLocation(program, c"texel".as_ptr()),
             uniform_offset: gl.GetUniformLocation(program, c"offset".as_ptr()),
+            uniform_pick: gl.GetUniformLocation(program, c"pick".as_ptr()),
+            uniform_light: gl.GetUniformLocation(program, c"light".as_ptr()),
+            uniform_dark: gl.GetUniformLocation(program, c"dark".as_ptr()),
+            uniform_ink: gl.GetUniformLocation(program, c"ink".as_ptr()),
             attrib_vert: gl.GetAttribLocation(program, c"vert".as_ptr()),
         })
     }
@@ -327,6 +368,31 @@ impl StrokeProgram {
     }
 }
 
+impl LettersProgram {
+    unsafe fn compile(gl: &ffi::Gles2) -> Result<Self, GlesError> {
+        let program = unsafe {
+            link_program(
+                gl,
+                include_str!("shaders/oil_letters.vert"),
+                include_str!("shaders/oil_letters.frag"),
+            )?
+        };
+
+        Ok(Self {
+            program,
+            uniform_tex: gl.GetUniformLocation(program, c"tex".as_ptr()),
+            uniform_clean: gl.GetUniformLocation(program, c"clean".as_ptr()),
+            uniform_ink: gl.GetUniformLocation(program, c"ink".as_ptr()),
+            uniform_brushes: gl.GetUniformLocation(program, c"brushes".as_ptr()),
+            uniform_size: gl.GetUniformLocation(program, c"size".as_ptr()),
+            uniform_grid: gl.GetUniformLocation(program, c"grid".as_ptr()),
+            uniform_first: gl.GetUniformLocation(program, c"first".as_ptr()),
+            uniform_amount: gl.GetUniformLocation(program, c"amount".as_ptr()),
+            attrib_vert: gl.GetAttribLocation(program, c"vert".as_ptr()),
+        })
+    }
+}
+
 impl OilProgram {
     pub fn compile(renderer: &mut GlesRenderer) -> anyhow::Result<Self> {
         renderer
@@ -341,6 +407,16 @@ impl OilProgram {
                     .context("error compiling oil_copy shader")?;
                 let stroke =
                     StrokeProgram::compile(gl).context("error compiling oil_stroke shader")?;
+                let extreme = PassProgram::compile(gl, include_str!("shaders/oil_extreme.frag"))
+                    .context("error compiling oil_extreme shader")?;
+                let ink = PassProgram::compile(gl, include_str!("shaders/oil_ink.frag"))
+                    .context("error compiling oil_ink shader")?;
+                let region = PassProgram::compile(gl, include_str!("shaders/oil_region.frag"))
+                    .context("error compiling oil_region shader")?;
+                let clean = PassProgram::compile(gl, include_str!("shaders/oil_clean.frag"))
+                    .context("error compiling oil_clean shader")?;
+                let letters =
+                    LettersProgram::compile(gl).context("error compiling oil_letters shader")?;
                 let brushes = PassProgram::compile(gl, include_str!("shaders/oil_brushes.frag"))
                     .context("error compiling oil_brushes shader")?;
 
@@ -354,6 +430,11 @@ impl OilProgram {
                     tfm,
                     copy,
                     stroke,
+                    extreme,
+                    ink,
+                    region,
+                    clean,
+                    letters,
                     atlas,
                     vertices,
                     indices,
@@ -369,6 +450,11 @@ impl OilProgram {
             gl.DeleteProgram(self.0.tfm.program);
             gl.DeleteProgram(self.0.copy.program);
             gl.DeleteProgram(self.0.stroke.program);
+            gl.DeleteProgram(self.0.extreme.program);
+            gl.DeleteProgram(self.0.ink.program);
+            gl.DeleteProgram(self.0.region.program);
+            gl.DeleteProgram(self.0.clean.program);
+            gl.DeleteProgram(self.0.letters.program);
             gl.DeleteTextures(1, &self.0.atlas);
             gl.DeleteBuffers(1, &self.0.vertices);
             gl.DeleteBuffers(1, &self.0.indices);
@@ -534,6 +620,10 @@ impl Oil {
                     small: create(small)?,
                     tensor: create(small)?,
                     tfm: create(small)?,
+                    light: create(small)?,
+                    dark: create(small)?,
+                    ink: create(small)?,
+                    region: create(Size::new(max(1, small.w / 2), max(1, small.h / 2)))?,
                 });
             }
         }
@@ -582,7 +672,11 @@ impl Oil {
             gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, fbo);
 
             let texel = (1. / small.w as f32, 1. / small.h as f32);
-            run_pass(gl, &program.down, texel, source, &textures.small);
+            if options.letters > 0. {
+                separate_text(gl, program, texel, source, textures);
+            } else {
+                run_pass(gl, &program.down, texel, source, &textures.small);
+            }
             run_pass(
                 gl,
                 &program.tensor,
@@ -593,6 +687,9 @@ impl Oil {
             run_pass(gl, &program.tfm, texel, &textures.tensor, &textures.tfm);
             run_pass(gl, &program.copy, texel, &textures.small, &textures.output);
             paint_strokes(gl, program, textures, options);
+            if options.letters > 0. {
+                paint_letters(gl, program, source, textures, options);
+            }
 
             gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, 0);
             gl.DeleteFramebuffers(1, &fbo);
@@ -632,17 +729,6 @@ unsafe fn paint_strokes(
     gl.ActiveTexture(ffi::TEXTURE2);
     gl.BindTexture(ffi::TEXTURE_2D, program.atlas);
 
-    // The strokes have premultiplied alpha.
-    gl.Enable(ffi::BLEND);
-    gl.BlendEquation(ffi::FUNC_ADD);
-    gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
-
-    gl.BindBuffer(ffi::ARRAY_BUFFER, program.vertices);
-    gl.BindBuffer(ffi::ELEMENT_ARRAY_BUFFER, program.indices);
-    let attrib = p.attrib_vert as u32;
-    gl.EnableVertexAttribArray(attrib);
-    gl.VertexAttribPointer(attrib, 3, ffi::FLOAT, ffi::FALSE, 0, std::ptr::null());
-
     for (i, layer) in LAYERS.iter().enumerate() {
         let (along, across) = layer.cell;
         let (cell_w, cell_h) = if landscape {
@@ -664,23 +750,107 @@ unsafe fn paint_strokes(
         gl.Uniform1f(p.uniform_min_detail, layer.min_detail);
         gl.Uniform1f(p.uniform_seed, i as f32 * 19.);
 
-        for first in (0..count).step_by(usize::from(BATCH)) {
-            let strokes = (count - first).min(u32::from(BATCH));
-            gl.Uniform1f(p.uniform_first, first as f32);
-            gl.DrawElements(
-                ffi::TRIANGLES,
-                (strokes * u32::from(SEGMENTS) * 6) as i32,
-                ffi::UNSIGNED_SHORT,
-                std::ptr::null(),
-            );
-        }
+        draw_strips(gl, program, p.attrib_vert, p.uniform_first, count);
+    }
+
+    gl.BindTexture(ffi::TEXTURE_2D, 0);
+    gl.ActiveTexture(ffi::TEXTURE0);
+}
+
+/// Finds the text in `source` and downsamples `source` without it.
+unsafe fn separate_text(
+    gl: &ffi::Gles2,
+    program: &OilProgramInner,
+    texel: (f32, f32),
+    source: &GlesTexture,
+    textures: &OilTextures,
+) {
+    gl.UseProgram(program.extreme.program);
+    gl.Uniform1f(program.extreme.uniform_pick, 1.);
+    run_pass(gl, &program.extreme, texel, source, &textures.light);
+    gl.Uniform1f(program.extreme.uniform_pick, -1.);
+    run_pass(gl, &program.extreme, texel, source, &textures.dark);
+
+    bind_texture(gl, 1, &textures.dark);
+    run_pass(gl, &program.ink, texel, &textures.light, &textures.ink);
+    bind_texture(gl, 2, &textures.ink);
+    run_pass(
+        gl,
+        &program.region,
+        texel,
+        &textures.light,
+        &textures.region,
+    );
+    bind_texture(gl, 2, &textures.region);
+    run_pass(gl, &program.clean, texel, &textures.light, &textures.small);
+}
+
+/// Paints the text of `source` over the strokes, into the bound framebuffer.
+unsafe fn paint_letters(
+    gl: &ffi::Gles2,
+    program: &OilProgramInner,
+    source: &GlesTexture,
+    textures: &OilTextures,
+    options: OilOptions,
+) {
+    let size = textures.output.size();
+    let cols = (size.w as u32).div_ceil(LETTERS_TILE.0);
+    let rows = (size.h as u32).div_ceil(LETTERS_TILE.1);
+
+    let p = &program.letters;
+    gl.UseProgram(p.program);
+    gl.Uniform1i(p.uniform_tex, 0);
+    gl.Uniform1i(p.uniform_clean, 1);
+    gl.Uniform1i(p.uniform_ink, 2);
+    gl.Uniform1i(p.uniform_brushes, 3);
+    gl.Uniform2f(p.uniform_size, size.w as f32, size.h as f32);
+    gl.Uniform2f(p.uniform_grid, cols as f32, rows as f32);
+    gl.Uniform1f(p.uniform_amount, options.letters.min(1.) as f32);
+
+    bind_texture(gl, 0, source);
+    bind_texture(gl, 1, &textures.small);
+    bind_texture(gl, 2, &textures.region);
+    gl.ActiveTexture(ffi::TEXTURE3);
+    gl.BindTexture(ffi::TEXTURE_2D, program.atlas);
+
+    draw_strips(gl, program, p.attrib_vert, p.uniform_first, cols * rows);
+
+    gl.BindTexture(ffi::TEXTURE_2D, 0);
+    gl.ActiveTexture(ffi::TEXTURE0);
+}
+
+/// Draws `count` strips, blended with premultiplied alpha. The program must already be in use.
+unsafe fn draw_strips(
+    gl: &ffi::Gles2,
+    program: &OilProgramInner,
+    attrib_vert: ffi::types::GLint,
+    uniform_first: ffi::types::GLint,
+    count: u32,
+) {
+    gl.Enable(ffi::BLEND);
+    gl.BlendEquation(ffi::FUNC_ADD);
+    gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+
+    gl.BindBuffer(ffi::ARRAY_BUFFER, program.vertices);
+    gl.BindBuffer(ffi::ELEMENT_ARRAY_BUFFER, program.indices);
+    let attrib = attrib_vert as u32;
+    gl.EnableVertexAttribArray(attrib);
+    gl.VertexAttribPointer(attrib, 3, ffi::FLOAT, ffi::FALSE, 0, std::ptr::null());
+
+    for first in (0..count).step_by(usize::from(BATCH)) {
+        let strips = (count - first).min(u32::from(BATCH));
+        gl.Uniform1f(uniform_first, first as f32);
+        gl.DrawElements(
+            ffi::TRIANGLES,
+            (strips * u32::from(SEGMENTS) * 6) as i32,
+            ffi::UNSIGNED_SHORT,
+            std::ptr::null(),
+        );
     }
 
     gl.DisableVertexAttribArray(attrib);
     gl.BindBuffer(ffi::ELEMENT_ARRAY_BUFFER, 0);
     gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
-    gl.BindTexture(ffi::TEXTURE_2D, 0);
-    gl.ActiveTexture(ffi::TEXTURE0);
     gl.Disable(ffi::BLEND);
 }
 
@@ -695,6 +865,9 @@ unsafe fn run_pass(
 ) {
     gl.UseProgram(program.program);
     gl.Uniform1i(program.uniform_tex, 0);
+    gl.Uniform1i(program.uniform_light, 0);
+    gl.Uniform1i(program.uniform_dark, 1);
+    gl.Uniform1i(program.uniform_ink, 2);
     gl.Uniform2f(program.uniform_texel, texel.0, texel.1);
     // A quarter of a destination pixel.
     gl.Uniform2f(program.uniform_offset, texel.0 * 0.25, texel.1 * 0.25);

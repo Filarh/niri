@@ -28,7 +28,7 @@ use crate::layout::{
     LayoutElementRenderSnapshot, SizingMode,
 };
 use crate::niri_render_elements;
-use crate::render_helpers::background_effect::BackgroundEffectElement;
+use crate::render_helpers::background_effect::{BackgroundEffectElement, Header};
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::offscreen::OffscreenData;
 use crate::render_helpers::renderer::NiriRenderer;
@@ -783,6 +783,15 @@ impl LayoutElement for Mapped {
                 &mut |elem| push(elem.into()),
             );
         }
+    }
+
+    fn header(
+        &self,
+        renderer: &mut GlesRenderer,
+        geometry: Rectangle<f64, Logical>,
+    ) -> Option<Header> {
+        let surface = self.toplevel().wl_surface();
+        Header::find(renderer, geometry, surface, self.buf_loc().to_f64())
     }
 
     fn render_background_effect(
