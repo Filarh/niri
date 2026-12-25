@@ -19,7 +19,7 @@ use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
 
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::background_effect::{
-    bind_mask, unbind_mask, EffectAppearance, EffectMask, RenderParams,
+    bind_beside, bind_mask, unbind_mask, EffectAppearance, EffectMask, RenderParams,
 };
 use crate::render_helpers::blur::{Blur, BlurOptions};
 use crate::render_helpers::light::{self, parts, InFront, Material};
@@ -149,12 +149,8 @@ impl FramebufferEffectElement {
         self
     }
 
-    fn compute_uniforms(
-        &self,
-        crop: Rectangle<f64, Logical>,
-        frame: &GlesFrame<'_, '_>,
-        lit: bool,
-    ) -> Vec<Uniform<'static>> {
+    /// Maps texture coordinates within `crop` to those within `clip_geo`.
+    fn input_to_clip_geo(&self, crop: Rectangle<f64, Logical>, frame: &GlesFrame<'_, '_>) -> Mat3 {
         let transform = frame.transformation();
         let offset = crop.loc - (self.clip_geo.loc - self.geometry.loc);
         let offset = Vec2::new(offset.x as f32, offset.y as f32);
@@ -169,15 +165,22 @@ impl FramebufferEffectElement {
         let transform_mat = Mat3::from_translation(Vec2::new(0.5, 0.5))
             * Mat3::from_cols_array(transform.matrix().as_ref())
             * Mat3::from_translation(Vec2::new(-0.5, -0.5));
-        let input_to_clip_geo = input_to_clip_geo * transform_mat;
+        input_to_clip_geo * transform_mat
+    }
 
+    fn compute_uniforms(
+        &self,
+        crop: Rectangle<f64, Logical>,
+        frame: &GlesFrame<'_, '_>,
+        lit: bool,
+    ) -> Vec<Uniform<'static>> {
         let clip_geo_size = (self.clip_geo.size.w as f32, self.clip_geo.size.h as f32);
 
         let mut uniforms = vec![
             Uniform::new("niri_scale", self.scale),
             Uniform::new("geo_size", clip_geo_size),
             Uniform::new("corner_radius", <[f32; 4]>::from(self.corner_radius)),
-            mat3_uniform("input_to_geo", input_to_clip_geo),
+            mat3_uniform("input_to_geo", self.input_to_clip_geo(crop, frame)),
             Uniform::new("noise", self.noise),
             Uniform::new("saturation", self.saturation),
             Uniform::new("bg_color", [0f32, 0., 0., 0.]),
@@ -499,6 +502,14 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             None => return Ok(()),
         };
         let clamp_offset = clamped_dst.loc - dst.loc;
+        let visible = Rectangle::new(clamp_offset, clamped_dst.size);
+        let clamp_damage = |rect: &Rectangle<i32, Physical>| {
+            let mut rect = rect.intersection(visible)?;
+            rect.loc -= clamp_offset;
+            Some(rect)
+        };
+        let ground = inner.framebuffer.clone();
+        let flow = inner.oil.as_ref().and_then(Oil::flow).cloned();
 
         // Filter damage by subregion, reusing the stored Vec to avoid allocation.
         let filtered = &mut inner.subregion_damage;
@@ -513,24 +524,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             filtered.extend(damage.iter());
         };
 
-        // Adjust for clamped dst.
-        if clamped_dst != dst {
-            let r = Rectangle::new(clamp_offset, clamped_dst.size);
-            filtered.retain_mut(|d| {
-                if let Some(mut crop) = d.intersection(r) {
-                    crop.loc -= clamp_offset;
-                    *d = crop;
-                    true
-                } else {
-                    false
-                }
-            });
-        }
-
-        if filtered.is_empty() {
-            return Ok(());
-        }
-        let damage = filtered.clone();
+        let painted: Vec<_> = filtered.iter().filter_map(clamp_damage).collect();
         drop(inner);
 
         // Adjust src proportionally to the dst clamping.
@@ -541,13 +535,21 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             clamped_dst.size.to_f64().upscale(dst_to_src).to_logical(1.),
         );
 
+        if let Some(ground) = ground {
+            let damage: Vec<_> = damage.iter().filter_map(clamp_damage).collect();
+            self.draw_ground(frame, &ground, flow.as_ref(), crop, clamped_dst, &damage)?;
+        }
+        if painted.is_empty() {
+            return Ok(());
+        }
+
         let alpha = self.appearance.map_or(1., |a| a.alpha);
-        self.draw_texture(frame, &texture, crop, clamped_dst, &damage, alpha)?;
+        self.draw_texture(frame, &texture, crop, clamped_dst, &painted, alpha)?;
 
         if let Some((previous, start)) = fading_out {
             let t = (start.elapsed().as_secs_f32() / CROSSFADE.as_secs_f32()).min(1.);
             let fade = 1. - t * t * (3. - 2. * t);
-            self.draw_texture(frame, &previous, crop, clamped_dst, &damage, alpha * fade)?;
+            self.draw_texture(frame, &previous, crop, clamped_dst, &painted, alpha * fade)?;
         }
 
         Ok(())
@@ -560,6 +562,71 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
 pub const CROSSFADE: Duration = Duration::from_millis(150);
 
 impl FramebufferEffectElement {
+    /// Draws the picture around what's painted: what's behind an effect is left unlit for its copy,
+    /// so all of it that still shows gets its light here, and the paint its soft edge.
+    fn draw_ground(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        texture: &GlesTexture,
+        flow: Option<&GlesTexture>,
+        crop: Rectangle<f64, Logical>,
+        clamped_dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+    ) -> Result<(), GlesError> {
+        // Without a mask, everything is painted.
+        let Some(mask) = &self.mask else {
+            return Ok(());
+        };
+        let Some(program) = Shaders::get_from_frame(frame).ground.clone() else {
+            return Ok(());
+        };
+        let (alpha, reveal) = self.appearance.map_or((1., 1.), |a| (a.alpha, a.reveal));
+        let size = texture.size();
+        let painted = if mask.sketched && flow.is_some() {
+            reveal
+        } else {
+            0.
+        };
+
+        let split = self.in_front.split_damage(clamped_dst, damage);
+        for (lit, damage) in parts(&split, damage) {
+            let lit = lit && light::is_lit();
+            if !lit && painted == 0. {
+                continue;
+            }
+
+            let mut uniforms = vec![
+                Uniform::new("niri_scale", self.scale),
+                mat3_uniform("input_to_geo", self.input_to_clip_geo(crop, frame)),
+                Uniform::new("niri_mask", 1i32),
+                mat3_uniform("geo_to_mask", mask.geo_to_mask),
+                Uniform::new("painted", painted),
+                Uniform::new("niri_flow", 2i32),
+                Uniform::new("tex_size", (size.w as f32, size.h as f32)),
+            ];
+            uniforms.extend(light::uniforms(frame, lit.then_some(Material::Surface)));
+
+            bind_mask(frame, mask)?;
+            bind_beside(frame, 2, flow)?;
+            let res = frame.render_texture_from_to(
+                texture,
+                Rectangle::from_size(size.to_f64()),
+                clamped_dst,
+                damage,
+                &[],
+                // The copy has the same transform as the frame.
+                frame.transformation().invert(),
+                alpha,
+                Some(&program),
+                &uniforms,
+            );
+            bind_beside(frame, 2, None)?;
+            unbind_mask(frame)?;
+            res?;
+        }
+        Ok(())
+    }
+
     fn draw_texture(
         &self,
         frame: &mut GlesFrame<'_, '_>,

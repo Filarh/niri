@@ -39,7 +39,7 @@ pub struct Look {
 impl Look {
     /// The farthest that paint can get past the contents.
     fn reach(&self) -> f64 {
-        self.spread * 2.
+        self.spread * 3.
     }
 
     /// Width of a stroke.
@@ -52,9 +52,9 @@ impl Look {
         self.width() * 0.8
     }
 
-    /// How far contents always have paint around them.
+    /// How far contents have at least some paint around them.
     fn cover(&self) -> f64 {
-        self.spread * 0.6
+        self.spread * 1.6
     }
 
     /// Space that the patch needs around the surface, in whole physical pixels.
@@ -158,8 +158,10 @@ impl Sketch {
         let mask = EffectMask {
             texture: patch.texture.clone(),
             geo_to_mask: Mat3::IDENTITY,
-            threshold: 0.,
-            softness: 1.,
+            // Where paint is thinner than that, it's dabs of the picture itself; see `ground.frag`.
+            threshold: 0.3,
+            softness: 0.6,
+            sketched: true,
         };
         Ok((mask, changed))
     }
@@ -378,8 +380,8 @@ mod tests {
         let width = LOOK.width();
         for i in 0..=100 {
             let away = f64::from(i) / 100.;
-            let along = f64::max(away - 0.35, 0.) / 0.65;
-            let half = LOOK.half_width() * (1. - along * along).sqrt();
+            let along = f64::max(away - 0.15, 0.) / 0.85;
+            let half = LOOK.half_width() * (1. - along * along).powf(0.25);
             assert!(away * width + half <= LOOK.reach());
         }
         assert!(LOOK.cover() <= LOOK.reach());
@@ -393,7 +395,7 @@ mod tests {
         // The patch starts a margin before the surface, and so does the damage before the change.
         // Up and down there's half a stroke more.
         assert_eq!(part.loc, Point::from((96, 83)));
-        assert_eq!(part.size, Size::from((80, 106)));
+        assert_eq!(part.size, Size::from((106, 132)));
     }
 
     #[test]

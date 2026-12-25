@@ -112,6 +112,7 @@ impl ClosingSurface {
             geo_to_mask,
             threshold: oil.mask_threshold,
             softness: EffectMask::SURFACE_SOFTNESS,
+            sketched: false,
         };
         let mut area = Rectangle::new(location, buffer.logical_size());
         if let Some(look) = oil.look {

@@ -76,13 +76,14 @@ vec4 blend_header(vec4 color, vec2 coords_geo) {
 // painted along brush strokes rather than uniformly fading in.
 uniform float niri_reveal;
 
-float niri_stroke_reveal(float reveal) {
+// `soft` is how gradually each stroke gets there.
+float niri_stroke_reveal(float reveal, float soft) {
     // Slanted, elongated strokes in screen space.
     vec2 p = gl_FragCoord.xy;
     vec2 q = vec2(p.x * 0.866 + p.y * 0.5, p.y * 0.866 - p.x * 0.5);
     float n = niri_noise(vec2(q.x / 40.0, q.y / 6.0)) * 0.7
         + niri_noise(q / 9.0) * 0.3;
-    return clamp((reveal * 1.25 - n) / 0.25, 0.0, 1.0);
+    return clamp((reveal * (1.0 + soft) - n) / soft, 0.0, 1.0);
 }
 #endif
 
@@ -127,6 +128,15 @@ void main() {
     vec2 edge = vec2(dFdx(inside), dFdy(inside));
 
     float light = niri_light_falloff();
+#if defined(NIRI_MASK)
+    vec3 coords_mask = geo_to_mask * coords_geo;
+    // A header above the surface gets what the surface has at its edge, so clamp.
+    coords_mask.xy = clamp(coords_mask.xy, 0.0, 1.0);
+    float mask = texture2D(niri_mask, coords_mask.xy).a;
+    float mask_reveal = clamp((mask - mask_threshold) / mask_softness, 0.0, 1.0);
+    // Where paint runs out, it's lit about as much as what's next to it.
+    light *= mix(0.3, 1.0, mask_reveal);
+#endif
     if (light > 0.0) {
         // Lighter paint is thicker, and all of it gets thinner towards the edges.
         vec2 slope = vec2(niri_height(v_coords + right) - niri_height(v_coords - right),
@@ -137,18 +147,15 @@ void main() {
     color = color * inside;
 
 #if defined(NIRI_MASK)
-    vec3 coords_mask = geo_to_mask * coords_geo;
-    // A header above the surface gets what the surface has at its edge, so clamp.
-    coords_mask.xy = clamp(coords_mask.xy, 0.0, 1.0);
     // Apply where the mask is above the threshold, which keeps faint client-side shadows
     // around a surface unaffected. Between the threshold and a bit above it, the effect is
     // painted in along brush strokes, so that it dissolves stroke by stroke as the surface
     // fades in or out.
-    float mask = texture2D(niri_mask, coords_mask.xy).a;
-    float mask_reveal = clamp((mask - mask_threshold) / mask_softness, 0.0, 1.0);
-    color = color * niri_stroke_reveal(min(niri_reveal, mask_reveal));
+    // The more gradually a mask ends, the more gradually strokes do.
+    color = color * niri_stroke_reveal(niri_reveal, 0.25)
+        * niri_stroke_reveal(mask_reveal, max(0.25, mask_softness * 1.6));
 #elif defined(NIRI_REVEAL)
-    color = color * niri_stroke_reveal(niri_reveal);
+    color = color * niri_stroke_reveal(niri_reveal, 0.25);
 #endif
 
     // Apply final alpha and tint.

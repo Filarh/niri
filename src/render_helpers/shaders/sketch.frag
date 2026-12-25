@@ -21,7 +21,7 @@ uniform float width;
 uniform float cover;
 
 // Matches the range of the option.
-const int TAPS = 16;
+const int TAPS = 24;
 
 vec4 at(vec2 pos) {
     return texture2D(tex, pos / size);
@@ -121,9 +121,10 @@ void main() {
         vec2 near = at(vec2(pos.x, center - origin.y)).gb;
         float left = step(near.y, near.x);
         float past = (1.0 - max(near.x, near.y)) * reach;
-        float tip = reach * mix(0.05, 1.0, smoothstep(0.25, 0.75, niri_spread(vec2(left * 4.0, k), seed)));
-        float along = max(past - tip * 0.35, 0.0) / (tip * 0.65);
-        strokes = max(strokes, clamp((1.0 - length(vec2(across, along))) / 0.3, 0.0, 1.0));
+        float tip = reach * mix(0.4, 1.0, smoothstep(0.25, 0.75, niri_spread(vec2(left * 4.0, k), seed)));
+        float along = max(past - tip * 0.15, 0.0) / (tip * 0.85);
+        // Paint runs out along the stroke.
+        strokes = max(strokes, 1.0 - smoothstep(0.0, 1.0, length(vec2(across * across, along))));
     }
 
     // Nothing that can be read is left without paint, no matter where the strokes went.
@@ -132,9 +133,10 @@ void main() {
 
     vec2 outside = max(keep_out.xy - p, p - keep_out.zw);
     // A few bristles get there anyway, so that this doesn't end in a line either.
-    float room = smoothstep(0.0, cover, max(outside.x, outside.y) + cover * 1.4 * ragged);
+    float room = smoothstep(0.0, width, max(outside.x, outside.y) + width * ragged);
     strokes *= room;
-    float close = clamp((mix(0.15, 0.3 + 0.55 * ragged, room) - apart) / 0.15 + 0.5, 0.0, 1.0);
+    float end = mix(0.2, 0.65 + 0.35 * ragged, room);
+    float close = 1.0 - smoothstep(end * 0.1, end, apart);
 
     gl_FragColor = vec4(max(strokes, close));
 }

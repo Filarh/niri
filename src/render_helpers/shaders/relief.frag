@@ -54,10 +54,11 @@ float niri_varnish(float nh) {
     return v * v;
 }
 
-// Lights a premultiplied color. `slope` is how much the paint rises per pixel of the framebuffer.
+// What the light does to paint: the gloss to add, and by how much to multiply its color. `slope` is
+// how much the paint rises per pixel of the framebuffer.
 //
 // Only what differs from a flat surface is added, so there's no visible disc of light.
-vec4 niri_light_paint(vec4 color, vec2 slope, float falloff) {
+vec4 niri_light_on(vec2 slope, float falloff) {
     float lit = falloff * niri_light.w;
 
     slope *= niri_light_material.x;
@@ -70,13 +71,19 @@ vec4 niri_light_paint(vec4 color, vec2 slope, float falloff) {
     float diffuse = dot(normal, to_light) - to_light.z;
     float gloss = max(niri_varnish(max(dot(normal, middle), 0.0)) - niri_varnish(middle.z), 0.0);
 
+    return vec4(niri_light_color * (0.34 * gloss * lit), 1.0 + 0.9 * diffuse * lit);
+}
+
+// Lights a premultiplied color; see `niri_light_on()`.
+vec4 niri_light_paint(vec4 color, vec2 slope, float falloff) {
     // Light through the glaze first: what's painted below shows better there.
     // A light glaze lets less through, or the light would look like a shadow on it.
     if (color.a < 0.98) {
         float dark = clamp(color.a - niri_paint_height(color.rgb), 0.0, 1.0);
-        color *= 1.0 - niri_light_material.y * dark * min(lit, 1.0);
+        color *= 1.0 - niri_light_material.y * dark * min(falloff * niri_light.w, 1.0);
     }
 
-    vec3 rgb = color.rgb * (1.0 + 0.9 * diffuse * lit) + niri_light_color * (0.34 * gloss * lit * color.a);
+    vec4 on = niri_light_on(slope, falloff);
+    vec3 rgb = color.rgb * on.a + on.rgb * color.a;
     return vec4(clamp(rgb, 0.0, color.a), color.a);
 }

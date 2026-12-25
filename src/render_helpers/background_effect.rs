@@ -124,6 +124,9 @@ pub struct EffectMask {
     pub threshold: f32,
     /// How much more alpha than that it takes until the effect is shown fully.
     pub softness: f32,
+    /// Whether this is a sketched patch, whose paint gets thinner towards its edge, rather than the
+    /// alpha of a surface.
+    pub sketched: bool,
 }
 
 impl EffectMask {
@@ -197,6 +200,7 @@ impl MaskSource {
             geo_to_mask,
             threshold,
             softness: EffectMask::SURFACE_SOFTNESS,
+            sketched: false,
         }
     }
 
@@ -244,30 +248,33 @@ fn surface_to_buffer(transform: Transform) -> Mat3 {
 
 /// Binds the mask texture to texture unit 1 for the `postprocess_clip_and_mask` program.
 pub fn bind_mask(frame: &mut GlesFrame<'_, '_>, mask: &EffectMask) -> Result<(), GlesError> {
-    frame.with_context(|gl| unsafe {
-        gl.ActiveTexture(ffi::TEXTURE1);
-        gl.BindTexture(ffi::TEXTURE_2D, mask.texture.tex_id());
-        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MIN_FILTER, ffi::LINEAR as i32);
-        gl.TexParameteri(ffi::TEXTURE_2D, ffi::TEXTURE_MAG_FILTER, ffi::LINEAR as i32);
-        gl.TexParameteri(
-            ffi::TEXTURE_2D,
-            ffi::TEXTURE_WRAP_S,
-            ffi::CLAMP_TO_EDGE as i32,
-        );
-        gl.TexParameteri(
-            ffi::TEXTURE_2D,
-            ffi::TEXTURE_WRAP_T,
-            ffi::CLAMP_TO_EDGE as i32,
-        );
-        gl.ActiveTexture(ffi::TEXTURE0);
-    })
+    bind_beside(frame, 1, Some(&mask.texture))
 }
 
 /// Unbinds the mask texture from texture unit 1.
 pub fn unbind_mask(frame: &mut GlesFrame<'_, '_>) -> Result<(), GlesError> {
+    bind_beside(frame, 1, None)
+}
+
+/// Binds a texture, or none, to a unit beside the one that is drawn.
+pub fn bind_beside(
+    frame: &mut GlesFrame<'_, '_>,
+    unit: u32,
+    texture: Option<&GlesTexture>,
+) -> Result<(), GlesError> {
     frame.with_context(|gl| unsafe {
-        gl.ActiveTexture(ffi::TEXTURE1);
-        gl.BindTexture(ffi::TEXTURE_2D, 0);
+        gl.ActiveTexture(ffi::TEXTURE0 + unit);
+        gl.BindTexture(ffi::TEXTURE_2D, texture.map_or(0, |t| t.tex_id()));
+        if texture.is_some() {
+            for (name, value) in [
+                (ffi::TEXTURE_MIN_FILTER, ffi::LINEAR),
+                (ffi::TEXTURE_MAG_FILTER, ffi::LINEAR),
+                (ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE),
+                (ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE),
+            ] {
+                gl.TexParameteri(ffi::TEXTURE_2D, name, value as i32);
+            }
+        }
         gl.ActiveTexture(ffi::TEXTURE0);
     })
 }

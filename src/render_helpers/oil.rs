@@ -597,6 +597,11 @@ impl Oil {
         self.renderer_context_id.clone()
     }
 
+    /// Direction of the strokes in the last painting, as computed by `oil_tfm.frag`.
+    pub fn flow(&self) -> Option<&GlesTexture> {
+        self.textures.as_ref().map(|textures| &textures.tfm)
+    }
+
     pub fn prepare_textures(
         &mut self,
         mut create_texture: impl FnMut(Fourcc, Size<i32, Buffer>) -> Result<GlesTexture, GlesError>,
