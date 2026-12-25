@@ -567,11 +567,11 @@ It goes on behind translucent windows, but not behind what a window tells is opa
 - `blot-size`: radius of a full blot, in logical pixels.
 - `reach`: how far out from the window sound that isn't loud enough to run pushes the paint, in logical pixels.
 - `max-distance`: how far out from the window the paint gets at most, in logical pixels. By default, and with `0`, loud paint runs for as long as it can be seen.
-- `amount`: how much paint there is, from `0` to `4`. Defaults to `1`.
+- `amount`: how much paint there is, from `0`, which pauses the meter and lets the paint dry, to `4`. Defaults to `1`.
 - `speed`: how fast the paint moves and dries, from `0` to `4`. It gets as far at any speed. Defaults to `1`.
 - `winding`: how much the paint winds along the brush strokes of the picture on the canvas, from `0` for straight to `2`. Defaults to `1`.
 - `flow`: where the paint comes out.
-    - `"auto"`, the default: where there's room to show it. A window with room around it, or on two opposite sides, wears its sound around it. When only one side has room, e.g. the left of a window that fills the right half of the screen, the whole spectrum comes out there: the bass at the bottom and the highs at the top, or the bass on the left and the highs on the right for a side at the top or the bottom. In a corner, it goes along both sides with room. What counts is the canvas that can be seen next to the window, so other windows matter as much as the edges of the screen.
+    - `"auto"`, the default: where there's room to show it. A window with room around it, or on two opposite sides, wears its sound around it. When only one side has room, e.g. the left of a window that fills the right half of the screen, the whole spectrum comes out there: the bass at the bottom and the highs at the top, or the bass on the left and the highs on the right for a side at the top or the bottom. In a corner, it goes along both sides with room. The paint is finer and faster then, so that one can tell the pitches apart. What counts is the canvas that can be seen next to the window, so other windows matter as much as the edges of the screen.
     - `"around"`: always all around the window; what comes out where nothing can be seen is left out.
 - `flip`: swap the bass and the highs.
 - `max-fps`: how many times per second the paint can move, 0 for no limit. The displays can only show whole frames, so it can be a bit less; every step also repaints translucent windows over the paint.

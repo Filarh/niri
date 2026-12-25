@@ -78,7 +78,9 @@ impl Ink {
         relief: Option<&Relief>,
         players: &mut [Player],
     ) {
+        // Without any paint it is paused.
         let playing = !config.off
+            && config.amount > 0.
             && players
                 .iter()
                 .any(|player| player.source.has_news(player.sound.serial));
@@ -117,6 +119,7 @@ impl Ink {
                     by_room: config.flow == LevelMeterFlow::Auto,
                     flipped: config.flip,
                 },
+                lanes: false,
             };
             for player in players.iter_mut() {
                 let (window, sound) = (player.geometry, player.sound);
@@ -265,6 +268,30 @@ mod tests {
         play(&mut ink, 10_040, 0.9, window);
         assert!(!ink.pool.is_empty());
         play(&mut ink, 60_000, 0., window);
+        assert!(ink.pool.is_empty());
+    }
+
+    #[test]
+    fn without_any_paint_it_is_paused() {
+        let config = LevelMeter {
+            amount: 0.,
+            ..Default::default()
+        };
+        let window = Rectangle::new(Point::from((300., 150.)), Size::from((400., 300.)));
+        let mut source = Source::default();
+        let mut players = [Player {
+            source: &mut source,
+            geometry: window,
+            covers: vec![window],
+            sound: Sound {
+                serial: 1,
+                level: 0.9,
+                profile: &[],
+            },
+        }];
+        let mut ink = Ink::new();
+        let view = Size::from((1000., 600.));
+        ink.update(&config, Duration::from_secs(1), view, None, &mut players);
         assert!(ink.pool.is_empty());
     }
 

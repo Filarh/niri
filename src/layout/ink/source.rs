@@ -22,6 +22,11 @@ const MAX_GATHER: f64 = 0.25;
 /// Value from which on paint runs as far as the canvas can be seen, rather than only so far.
 const RUNS_FROM: f64 = 0.55;
 
+/// Size of blots in a lane: with all of the sound on one side, they'd cover each other otherwise.
+const LANE_SIZE: f64 = 0.42;
+/// How far to the side of their lane they go, in radians.
+const LANE_SPREAD: f64 = 0.3;
+
 /// Follows a value and notices its beats. Keeps no time: with no new values, nothing happens.
 #[derive(Debug, Default, Clone, Copy)]
 struct Beat {
@@ -102,6 +107,8 @@ pub struct Spill<'a> {
     pub canvas: &'a Visible,
     pub push: Push,
     pub placement: Placement,
+    /// Whether every pitch has a lane of its own next to the others, with finer and faster paint.
+    pub lanes: bool,
 }
 
 /// The sound of one window.
@@ -148,6 +155,7 @@ impl Source {
             Way::Around => STRETCHES,
             Way::Along(_) => STRETCHES / 2,
         };
+        to.lanes = matches!(way, Way::Along(_));
         let amount = to.push.amount as f32;
 
         for i in 0..stretches {
@@ -196,6 +204,12 @@ impl Source {
 }
 
 impl Spill<'_> {
+    /// Radius of a full blot.
+    fn size(&self) -> f64 {
+        let lane = if self.lanes { LANE_SIZE } else { 1. };
+        self.push.size * self.push.amount.sqrt() * lane
+    }
+
     fn blot(
         &mut self,
         edge: Point<f64, Logical>,
@@ -204,8 +218,7 @@ impl Spill<'_> {
         strength: f64,
     ) {
         let varied = between(self.rng, 0.6, 1.25);
-        let radius = self.push.size
-            * self.push.amount.sqrt()
+        let radius = self.size()
             * varied
             * (0.45 + 0.75 * strength)
             * (1.35 - 0.7 * f64::from(pigment.pitch));
@@ -230,7 +243,7 @@ impl Spill<'_> {
         let out = turned(out, between(self.rng, -0.6, 0.6));
         for _ in 0..3 + (strength * 6.) as usize {
             let small = self.rng.f64();
-            let radius = self.push.size * self.push.amount.sqrt() * (0.30 - 0.22 * small.sqrt());
+            let radius = self.size() * (0.30 - 0.22 * small.sqrt());
             let near =
                 self.push.reach * strength * (0.35 + 0.65 * small) * between(self.rng, 0.6, 1.2);
             let thickness = between(self.rng, 1.1, 1.9);
@@ -255,6 +268,11 @@ impl Spill<'_> {
         pigment: Pigment,
         strength: f64,
     ) {
+        let spread = if self.lanes {
+            spread.min(LANE_SPREAD)
+        } else {
+            spread
+        };
         let from = edge + out.upscale(LIP);
         let strong = ((strength - RUNS_FROM) / (1. - RUNS_FROM)).clamp(0., 1.);
         // Strong paint finds its way: it looks around for where there's room.
@@ -275,7 +293,7 @@ impl Spill<'_> {
         let distance = (near * heat + (far - near).max(0.) * strong)
             .min(gone)
             .min(self.push.farthest);
-        self.pool.add(Blot::pushed(
+        let blot = Blot::pushed(
             pos,
             direction,
             distance,
@@ -283,7 +301,9 @@ impl Spill<'_> {
             thickness,
             pigment,
             self.rng.f32() * 64.,
-        ));
+        );
+        self.pool
+            .add(if self.lanes { blot.in_lane() } else { blot });
     }
 }
 
@@ -349,6 +369,7 @@ mod tests {
                 canvas,
                 push,
                 placement,
+                lanes: false,
             };
             let sound = Sound {
                 serial: i as u32 + 1,

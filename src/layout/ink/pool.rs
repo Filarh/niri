@@ -48,6 +48,12 @@ const MAX_STROKES: f64 = 0.92;
 const TAIL_FROM: f64 = 110.;
 /// Smallest radius of paint that does, in logical pixels: droplets fly over the canvas.
 const TAIL_RADIUS: f64 = 13.;
+/// The same for paint in a lane, which is finer.
+const LANE_TAIL_RADIUS: f64 = 5.;
+/// How much faster that glides, and is gone.
+const LANE_HURRY: f64 = 1.7;
+/// How much longer than wide it is at rest: a stroke rather than a blot.
+const LANE_STRETCH: f64 = 1.8;
 /// How far apart the bits of a tail are, relative to their radius, so that they flow together.
 const TAIL_GAP: f64 = 0.85;
 /// Speed below which it doesn't anymore, in logical pixels per second.
@@ -95,6 +101,8 @@ pub struct Blot {
     tail: Option<f64>,
     /// Whether it's a bit of such a tail.
     is_tail: bool,
+    /// How much longer than wide it is at rest.
+    slim: f64,
 }
 
 impl Blot {
@@ -123,6 +131,19 @@ impl Blot {
             age: 0.,
             tail: (distance > TAIL_FROM && radius > TAIL_RADIUS).then_some(0.),
             is_tail: false,
+            slim: 1.,
+        }
+    }
+
+    /// The same blot in a lane next to others: it gets as far, but faster.
+    pub fn in_lane(self) -> Self {
+        let distance = self.speed() / self.drag;
+        Self {
+            velocity: self.velocity.upscale(LANE_HURRY),
+            drag: self.drag * LANE_HURRY,
+            slim: LANE_STRETCH,
+            tail: (distance > TAIL_FROM && self.radius > LANE_TAIL_RADIUS).then_some(0.),
+            ..self
         }
     }
 
@@ -148,7 +169,7 @@ impl Blot {
 
     /// How much longer than wide it is, in the direction it glides.
     pub fn stretch(&self) -> f64 {
-        1. + (self.speed() / STRETCH_SPEED).min(1.5)
+        self.slim * (1. + (self.speed() / STRETCH_SPEED).min(1.5))
     }
 
     /// How uneven its shape is, from 0 to 1: little drops are round.
@@ -213,7 +234,7 @@ impl Blot {
         // Drawn out to a point where it came from, and as wide as the paint that it follows.
         let left = self.speed() / (self.speed() + STRETCH_SPEED);
         let radius = self.first_radius * (0.8 - 0.6 * left);
-        let gap = radius * TAIL_GAP;
+        let gap = radius * TAIL_GAP * self.slim;
         let tail = self.tail.as_mut().filter(|tail| **tail >= gap)?;
         *tail = 0.;
         if self.speed() < TAIL_SPEED {
