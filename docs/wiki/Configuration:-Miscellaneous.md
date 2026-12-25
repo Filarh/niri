@@ -646,6 +646,7 @@ layer-rule {
 
 The patch is computed only when the contents of the surface change, at a quarter of the resolution.
 The painting itself gets as much bigger as the patch, though, and its cost grows along.
+It's also painted again whenever what's behind it changes, so prefer `oil-spread 0` for bars and docks that are always there and whose patch would get onto the windows next to them.
 
 #### `reveal-ms`
 
