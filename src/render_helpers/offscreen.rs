@@ -19,6 +19,7 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use super::encompassing_geo;
+use super::light;
 use super::renderer::AsGlesFrame as _;
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 
@@ -162,6 +163,7 @@ impl OffscreenBuffer {
         }
 
         let res = {
+            let _unlit = light::suspend();
             let mut target = renderer.bind(&mut inner.texture)?;
             inner
                 .damage

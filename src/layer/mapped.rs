@@ -56,6 +56,9 @@ pub struct MappedLayer {
     /// The oil config, passed for background effect rendering.
     oil_config: niri_config::Oil,
 
+    /// Whether the pointer casts light on the surface.
+    lit: bool,
+
     /// The view size for the layer surface's output.
     view_size: Size<f64, Logical>,
 
@@ -104,6 +107,7 @@ impl MappedLayer {
             shadow: Shadow::new(shadow_config),
             blur_config: config.blur,
             oil_config: config.oil,
+            lit: config.pointer_light.on,
             clock,
         }
     }
@@ -117,6 +121,7 @@ impl MappedLayer {
 
         self.blur_config = config.blur;
         self.oil_config = config.oil;
+        self.lit = config.pointer_light.on;
     }
 
     pub fn update_shaders(&mut self) {
@@ -253,7 +258,7 @@ impl MappedLayer {
             let geo = location.to_physical_precise_round(scale).to_logical(scale);
             let geo = Rectangle::new(geo, self.block_out_buffer.size());
             let radius = self.rules.geometry_corner_radius.unwrap_or_default();
-            let clip = painted_clip(ctx.renderer, scale, geo, radius);
+            let clip = surface_clip(ctx.renderer, scale, geo, radius, self.lit);
 
             push_elements_from_surface_tree(
                 ctx.renderer,
@@ -332,7 +337,7 @@ impl MappedLayer {
             let surface_loc = location + (offset - popup_geo.loc).to_f64();
             let geometry = Rectangle::new(location + offset.to_f64(), popup_geo.size.to_f64());
             let radius = popup_rules.geometry_corner_radius.unwrap_or_default();
-            let clip = painted_clip(ctx.renderer, scale, geometry, radius);
+            let clip = surface_clip(ctx.renderer, scale, geometry, radius, self.lit);
 
             push_elements_from_surface_tree(
                 ctx.renderer,
@@ -374,26 +379,40 @@ impl MappedLayer {
     }
 }
 
-/// Returns a function that cuts elements of a surface to painted edges.
+/// Returns a function that cuts elements of a surface to painted edges, and has them lit by the
+/// pointer if `lit`.
 ///
 /// Round corners aren't cut, since clients are expected to have drawn them.
-fn painted_clip<R: NiriRenderer>(
+fn surface_clip<R: NiriRenderer>(
     renderer: &mut R,
     scale: Scale<f64>,
     geo: Rectangle<f64, Logical>,
     radius: CornerRadius,
+    lit: bool,
 ) -> impl Fn(WaylandSurfaceRenderElement<R>) -> LayerSurfaceRenderElement<R> {
     let radius = radius.fit_to(geo.size.w as f32, geo.size.h as f32);
-    let shader = radius
-        .painted
+    let radius = if radius.painted {
+        radius
+    } else {
+        CornerRadius::default()
+    };
+    let shader = (radius.painted || lit)
         .then(|| ClippedSurfaceRenderElement::shader(renderer).cloned())
         .flatten();
 
-    move |elem| match &shader {
-        Some(shader) if ClippedSurfaceRenderElement::will_clip(&elem, scale, geo, radius) => {
+    move |elem| {
+        let Some(shader) = &shader else {
+            return elem.into();
+        };
+
+        let clips = ClippedSurfaceRenderElement::will_clip(&elem, scale, geo, radius);
+        // Without painted edges, leave what sticks out alone.
+        let wrap = if radius.painted { clips || lit } else { !clips };
+        if wrap {
             ClippedSurfaceRenderElement::new(elem, scale, geo, shader.clone(), radius).into()
+        } else {
+            elem.into()
         }
-        _ => elem.into(),
     }
 }
 

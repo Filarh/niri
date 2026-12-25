@@ -12,6 +12,7 @@ use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, T
 
 use super::background_effect::{bind_mask, unbind_mask, Header};
 use super::damage::ExtraDamage;
+use super::light::{self, parts, InFront, Material};
 use super::renderer::{AsGlesFrame as _, NiriRenderer};
 use super::shaders::{mat3_uniform, Shaders};
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
@@ -31,6 +32,8 @@ pub struct ClippedSurfaceRenderElement<R: NiriRenderer> {
     oil_text: Option<f32>,
     /// This is a header that blends into the content; needs the program from `header_shader()`.
     header: Option<Header>,
+    /// Effects that this must not be lit behind.
+    in_front: InFront,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -56,6 +59,7 @@ impl<R: NiriRenderer> ClippedSurfaceRenderElement<R> {
             scale: scale.x as f32,
             oil_text: None,
             header: None,
+            in_front: InFront::now(),
         }
     }
 
@@ -139,11 +143,13 @@ impl<R: NiriRenderer> ClippedSurfaceRenderElement<R> {
         uniforms
     }
 
-    fn set_up(&self, frame: &mut GlesFrame<'_, '_>) -> Result<(), GlesError> {
+    fn set_up(&self, frame: &mut GlesFrame<'_, '_>, lit: bool) -> Result<(), GlesError> {
         if let Some(header) = &self.header {
             bind_mask(frame, &header.content)?;
         }
-        frame.override_default_tex_program(self.program.clone(), self.compute_uniforms());
+        let mut uniforms = self.compute_uniforms();
+        uniforms.extend(light::uniforms(frame, lit.then_some(Material::Surface)));
+        frame.override_default_tex_program(self.program.clone(), uniforms);
         Ok(())
     }
 
@@ -331,17 +337,20 @@ impl RenderElement<GlesRenderer> for ClippedSurfaceRenderElement<GlesRenderer> {
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        self.set_up(frame)?;
-        RenderElement::<GlesRenderer>::draw(
-            &self.inner,
-            frame,
-            src,
-            dst,
-            damage,
-            opaque_regions,
-            cache,
-        )?;
-        self.clean_up(frame)?;
+        let split = self.in_front.split_damage(dst, damage);
+        for (lit, damage) in parts(&split, damage) {
+            self.set_up(frame, lit)?;
+            RenderElement::<GlesRenderer>::draw(
+                &self.inner,
+                frame,
+                src,
+                dst,
+                damage,
+                opaque_regions,
+                cache,
+            )?;
+            self.clean_up(frame)?;
+        }
         Ok(())
     }
 
@@ -364,9 +373,12 @@ impl<'render> RenderElement<TtyRenderer<'render>>
         opaque_regions: &[Rectangle<i32, Physical>],
         cache: Option<&UserDataMap>,
     ) -> Result<(), TtyRendererError<'render>> {
-        self.set_up(frame.as_gles_frame())?;
-        RenderElement::draw(&self.inner, frame, src, dst, damage, opaque_regions, cache)?;
-        self.clean_up(frame.as_gles_frame())?;
+        let split = self.in_front.split_damage(dst, damage);
+        for (lit, damage) in parts(&split, damage) {
+            self.set_up(frame.as_gles_frame(), lit)?;
+            RenderElement::draw(&self.inner, frame, src, dst, damage, opaque_regions, cache)?;
+            self.clean_up(frame.as_gles_frame())?;
+        }
         Ok(())
     }
 

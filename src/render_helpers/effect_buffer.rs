@@ -13,6 +13,7 @@ use smithay::utils::{Buffer, Logical, Physical, Scale, Size, Transform};
 
 use crate::niri::OutputRenderElements;
 use crate::render_helpers::blur::{Blur, BlurOptions};
+use crate::render_helpers::light;
 use crate::render_helpers::oil::{Oil, OilOptions};
 
 #[derive(Debug)]
@@ -282,6 +283,7 @@ impl EffectBuffer {
         };
 
         let res = {
+            let _unlit = light::suspend();
             let mut target = renderer
                 .bind(&mut offscreen.texture)
                 .context("error binding texture")?;

@@ -9,6 +9,7 @@ use smithay::backend::renderer::gles::{
 use super::renderer::NiriRenderer;
 use super::shader_element::ShaderProgram;
 use crate::render_helpers::blur::BlurProgram;
+use crate::render_helpers::light;
 use crate::render_helpers::oil::OilProgram;
 
 pub struct Shaders {
@@ -45,6 +46,15 @@ pub enum ProgramType {
     Open,
 }
 
+/// Adds the uniforms of `light.frag`.
+fn with_light(names: &[UniformName<'static>]) -> Vec<UniformName<'static>> {
+    names
+        .iter()
+        .cloned()
+        .chain(light::uniform_names())
+        .collect()
+}
+
 impl Shaders {
     fn compile(renderer: &mut GlesRenderer) -> Self {
         let _span = tracy_client::span!("Shaders::compile");
@@ -53,9 +63,10 @@ impl Shaders {
             renderer,
             concat!(
                 include_str!("border.frag"),
-                include_str!("rounding_alpha.frag")
+                include_str!("rounding_alpha.frag"),
+                include_str!("light.frag")
             ),
-            &[
+            &with_light(&[
                 UniformName::new("colorspace", UniformType::_1f),
                 UniformName::new("hue_interpolation", UniformType::_1f),
                 UniformName::new("color_from", UniformType::_4f),
@@ -67,7 +78,7 @@ impl Shaders {
                 UniformName::new("geo_size", UniformType::_2f),
                 UniformName::new("outer_radius", UniformType::_4f),
                 UniformName::new("border_width", UniformType::_1f),
-            ],
+            ]),
             &[],
         )
         .map_err(|err| {
@@ -152,14 +163,15 @@ impl Shaders {
                 concat!(
                     include_str!("clipped_surface.frag"),
                     include_str!("rounding_alpha.frag"),
+                    include_str!("light.frag"),
                     "\nvec4 postprocess(vec4 color) { return color; }",
                 ),
-                &[
+                &with_light(&[
                     UniformName::new("niri_scale", UniformType::_1f),
                     UniformName::new("geo_size", UniformType::_2f),
                     UniformName::new("corner_radius", UniformType::_4f),
                     UniformName::new("input_to_geo", UniformType::Matrix3x3),
-                ],
+                ]),
             )
             .map_err(|err| {
                 warn!("error compiling clipped surface shader: {err:?}");
@@ -172,18 +184,19 @@ impl Shaders {
                     include_str!("clipped_surface.frag")
                         .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_OIL_TEXT"),
                     include_str!("rounding_alpha.frag").to_owned(),
+                    include_str!("light.frag").to_owned(),
                     include_str!("oil_text.frag").to_owned(),
                     "\nvec4 postprocess(vec4 color) { return color; }".to_owned(),
                 ]
                 .concat(),
-                &[
+                &with_light(&[
                     UniformName::new("niri_scale", UniformType::_1f),
                     UniformName::new("geo_size", UniformType::_2f),
                     UniformName::new("corner_radius", UniformType::_4f),
                     UniformName::new("input_to_geo", UniformType::Matrix3x3),
                     UniformName::new("niri_texel", UniformType::_2f),
                     UniformName::new("oil_text", UniformType::_1f),
-                ],
+                ]),
             )
             .map_err(|err| {
                 warn!("error compiling clipped surface oil text shader: {err:?}");
@@ -196,10 +209,11 @@ impl Shaders {
                     include_str!("clipped_surface.frag")
                         .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_HEADER"),
                     include_str!("rounding_alpha.frag").to_owned(),
+                    include_str!("light.frag").to_owned(),
                     "\nvec4 postprocess(vec4 color) { return color; }".to_owned(),
                 ]
                 .concat(),
-                &[
+                &with_light(&[
                     UniformName::new("niri_scale", UniformType::_1f),
                     UniformName::new("geo_size", UniformType::_2f),
                     UniformName::new("corner_radius", UniformType::_4f),
@@ -207,7 +221,7 @@ impl Shaders {
                     UniformName::new("niri_content", UniformType::_1i),
                     UniformName::new("geo_to_content", UniformType::Matrix3x3),
                     UniformName::new("header_height", UniformType::_1f),
-                ],
+                ]),
             )
             .map_err(|err| {
                 warn!("error compiling clipped surface header shader: {err:?}");
@@ -219,9 +233,10 @@ impl Shaders {
                 concat!(
                     include_str!("clipped_surface.frag"),
                     include_str!("rounding_alpha.frag"),
+                    include_str!("light.frag"),
                     include_str!("postprocess.frag"),
                 ),
-                &[
+                &with_light(&[
                     UniformName::new("niri_scale", UniformType::_1f),
                     UniformName::new("geo_size", UniformType::_2f),
                     UniformName::new("corner_radius", UniformType::_4f),
@@ -230,7 +245,7 @@ impl Shaders {
                     UniformName::new("saturation", UniformType::_1f),
                     UniformName::new("bg_color", UniformType::_4f),
                     UniformName::new("oil_tint", UniformType::_4f),
-                ],
+                ]),
             )
             .map_err(|err| {
                 warn!("error compiling postprocess_and_clip shader: {err:?}");
@@ -245,10 +260,11 @@ impl Shaders {
                         "//_DEFINES_\n#define NIRI_MASK\n#define NIRI_REVEAL",
                     ),
                     include_str!("rounding_alpha.frag").to_owned(),
+                    include_str!("light.frag").to_owned(),
                     include_str!("postprocess.frag").to_owned(),
                 ]
                 .concat(),
-                &[
+                &with_light(&[
                     UniformName::new("niri_scale", UniformType::_1f),
                     UniformName::new("geo_size", UniformType::_2f),
                     UniformName::new("corner_radius", UniformType::_4f),
@@ -261,7 +277,7 @@ impl Shaders {
                     UniformName::new("geo_to_mask", UniformType::Matrix3x3),
                     UniformName::new("mask_threshold", UniformType::_1f),
                     UniformName::new("niri_reveal", UniformType::_1f),
-                ],
+                ]),
             )
             .map_err(|err| {
                 warn!("error compiling postprocess_clip_and_mask shader: {err:?}");
@@ -274,10 +290,11 @@ impl Shaders {
                     include_str!("clipped_surface.frag")
                         .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_REVEAL"),
                     include_str!("rounding_alpha.frag").to_owned(),
+                    include_str!("light.frag").to_owned(),
                     include_str!("postprocess.frag").to_owned(),
                 ]
                 .concat(),
-                &[
+                &with_light(&[
                     UniformName::new("niri_scale", UniformType::_1f),
                     UniformName::new("geo_size", UniformType::_2f),
                     UniformName::new("corner_radius", UniformType::_4f),
@@ -287,7 +304,7 @@ impl Shaders {
                     UniformName::new("bg_color", UniformType::_4f),
                     UniformName::new("oil_tint", UniformType::_4f),
                     UniformName::new("niri_reveal", UniformType::_1f),
-                ],
+                ]),
             )
             .map_err(|err| {
                 warn!("error compiling postprocess_clip_and_reveal shader: {err:?}");
