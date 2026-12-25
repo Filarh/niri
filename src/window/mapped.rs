@@ -764,6 +764,7 @@ impl LayoutElement for Mapped {
                 false,
                 xray_pos,
                 None,
+                None,
                 &mut |elem| push(elem.into()),
             );
         }
@@ -791,6 +792,9 @@ impl LayoutElement for Mapped {
         push: &mut dyn FnMut(BackgroundEffectElement),
     ) {
         let should_block_out = ctx.target.should_block_out(self.rules.block_out_from);
+        let mut effect = self.rules.background_effect;
+        // Windows are next to each other, so their oil only gets out when asked to.
+        effect.oil_spread = effect.oil_spread.or(Some(0.));
         background_effect::render_for_tile(
             ctx,
             None,
@@ -803,9 +807,10 @@ impl LayoutElement for Mapped {
             self.blur_config,
             self.oil_config,
             radius,
-            self.rules.background_effect,
+            effect,
             should_block_out,
             xray_pos,
+            None,
             reveal,
             push,
         );

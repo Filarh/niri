@@ -26,6 +26,7 @@ use crate::render_helpers::oil::{OilOptions, OilThrottle, OilThrottleFrame};
 use crate::render_helpers::pace;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::render_to_encompassing_texture;
+use crate::render_helpers::sketch::{Contents, Look, Sketch};
 use crate::render_helpers::surface::push_elements_from_surface_tree;
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
 
@@ -37,6 +38,8 @@ pub struct ClosingOil {
     pub noise: f32,
     pub saturation: f32,
     pub mask_threshold: f32,
+    /// How the oil was sketched around the surface, if it was.
+    pub look: Option<Look>,
 }
 
 #[derive(Debug)]
@@ -45,6 +48,9 @@ pub struct ClosingSurface {
     buffer: TextureBuffer<GlesTexture>,
     /// Location of the buffer in output-local coordinates.
     location: Point<f64, Logical>,
+    /// Where the oil shows, and the area that's for in output-local coordinates.
+    mask: EffectMask,
+    area: Rectangle<f64, Logical>,
     oil: ClosingOil,
     start: Instant,
     duration: Duration,
@@ -65,6 +71,7 @@ impl ClosingSurface {
     ) -> anyhow::Result<Self> {
         let _span = tracy_client::span!("ClosingSurface::new");
 
+        let fractional = scale;
         let scale = Scale::from(scale);
         let mut elements = Vec::new();
         push_elements_from_surface_tree(
@@ -89,11 +96,39 @@ impl ClosingSurface {
 
         let buffer =
             TextureBuffer::from_texture(renderer, texture, scale, Transform::Normal, vec![]);
-        let location = location + geo.loc.to_f64().to_logical(scale);
+        let origin = geo.loc.to_f64().to_logical(scale);
+        let location = location + origin;
+
+        let texture = buffer.texture();
+        let mut geo_to_mask = Mat3::IDENTITY;
+        if texture.is_y_inverted() {
+            geo_to_mask = Mat3::from_translation(glam::Vec2::new(0., 1.))
+                * Mat3::from_scale(glam::Vec2::new(1., -1.));
+        }
+        let mut mask = EffectMask {
+            texture: texture.clone(),
+            geo_to_mask,
+            threshold: oil.mask_threshold,
+            softness: EffectMask::SURFACE_SOFTNESS,
+        };
+        let mut area = Rectangle::new(location, buffer.logical_size());
+        if let Some(look) = oil.look {
+            let contents = Contents {
+                mask: &mask,
+                geometry: Rectangle::new(origin, area.size),
+                scale: fractional,
+                commit: None,
+            };
+            let (sketched, _) = Sketch::default().update(renderer, &contents, look)?;
+            mask = sketched;
+            area = look.around(area, fractional);
+        }
 
         Ok(Self {
             buffer,
             location,
+            mask,
+            area,
             oil,
             start: Instant::now(),
             duration,
@@ -138,19 +173,7 @@ impl ClosingSurface {
             PrimaryGpuTextureRenderElement(elem),
         ));
 
-        let geometry = Rectangle::new(self.location, self.buffer.logical_size());
-        let texture = self.buffer.texture();
-        let mut geo_to_mask = Mat3::IDENTITY;
-        if texture.is_y_inverted() {
-            geo_to_mask = Mat3::from_translation(glam::Vec2::new(0., 1.))
-                * Mat3::from_scale(glam::Vec2::new(1., -1.));
-        }
-        let mask = EffectMask {
-            texture: texture.clone(),
-            geo_to_mask,
-            threshold: self.oil.mask_threshold,
-        };
-
+        let geometry = self.area;
         let mut effect = self.effect.borrow_mut();
         // The reveal changes every frame; the contents behind don't need recomputing for that.
         effect.damage();
@@ -161,10 +184,13 @@ impl ClosingSurface {
             catch_up: true,
         };
 
-        let radius = self
-            .oil
-            .radius
-            .fit_to(geometry.size.w as f32, geometry.size.h as f32);
+        // A sketched patch ends in strokes rather than round corners.
+        let radius = if self.oil.look.is_some() {
+            CornerRadius::default()
+        } else {
+            let size = geometry.size;
+            self.oil.radius.fit_to(size.w as f32, size.h as f32)
+        };
         let params = RenderParams {
             geometry,
             subregion: None,
@@ -178,7 +204,7 @@ impl ClosingSurface {
             Some(self.oil.options),
             self.oil.noise,
             self.oil.saturation,
-            Some(mask),
+            Some(self.mask.clone()),
             Some(throttle),
             Some(EffectAppearance { reveal, alpha: 1. }),
         );

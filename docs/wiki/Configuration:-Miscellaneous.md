@@ -70,6 +70,7 @@ oil {
     letters 0.6
     max-fps 15
     mask-threshold 0.1
+    spread 0
     reveal-ms 300
     overview-backdrop 0
     overview-workspaces 0
@@ -515,6 +516,7 @@ oil {
     letters 0.6
     max-fps 15
     mask-threshold 0.1
+    spread 0
     reveal-ms 300
     overview-backdrop 0
     overview-workspaces 0
@@ -604,6 +606,46 @@ oil {
     mask-threshold 0.1
 }
 ```
+
+#### `spread`
+
+How far the oil paint goes past what a surface shows, in logical pixels, from `0` to `32`.
+
+With `0`, the painting ends exactly where the surface does, so a surface that is a box also gets a box of oil.
+Otherwise, a patch is sketched around whatever the surface shows with a few quick strokes: they reach out by different lengths, `spread` on average and twice as much at most, and join what's close together, like the rows of a menu.
+There's always paint behind the contents, so that they stay readable.
+The strokes are different every time a surface appears, and stay as they are while it's open.
+
+Corner radii don't apply to the oil paint then, and pop-ups keep it off the bar or dock that they belong to.
+Surfaces that set an explicit effect region through `ext-background-effect` get the effect exactly there.
+
+It's for layer surfaces and pop-ups: windows are next to each other, so they only get it from the `oil-spread` background effect rule, which also overrides this for layer surfaces and pop-ups.
+
+```kdl
+oil {
+    spread 13
+}
+
+layer-rule {
+    match namespace="^waybar$"
+
+    background-effect {
+        oil true
+        // Less for the bar itself.
+        oil-spread 4
+    }
+
+    popups {
+        background-effect {
+            oil true
+            oil-spread 20
+        }
+    }
+}
+```
+
+The patch is computed only when the contents of the surface change, at a quarter of the resolution.
+The painting itself gets as much bigger as the patch, though, and its cost grows along.
 
 #### `reveal-ms`
 

@@ -152,8 +152,9 @@ use crate::protocols::mutter_x11_interop::MutterX11InteropManagerState;
 use crate::protocols::output_management::OutputManagementManagerState;
 use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManagerState};
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
+use crate::render_helpers::background_effect::sketch_look;
 use crate::render_helpers::blur::BlurOptions;
-use crate::render_helpers::damage::ExtraDamage;
+use crate::render_helpers::damage::ExtraDamageElement;
 use crate::render_helpers::debug::push_opaque_regions;
 use crate::render_helpers::framebuffer_effect::FramebufferEffectElement;
 use crate::render_helpers::light::{self, PointerLight};
@@ -2284,6 +2285,7 @@ impl State {
             noise: effect.noise.unwrap_or(config.noise) as f32,
             saturation: effect.saturation.unwrap_or(config.saturation) as f32,
             mask_threshold: config.mask_threshold as f32,
+            look: with_states(surface, sketch_look),
         };
         let duration = Duration::from_millis(u64::from(config.reveal_ms));
         let scale = output.current_scale().fractional_scale();
@@ -6974,6 +6976,6 @@ niri_render_elements! {
         FramebufferEffect = FramebufferEffectElement,
         ClosingSurface = ClosingSurfaceRenderElement,
         FullscreenReveal = FullscreenRevealRenderElement,
-        PointerLight = ExtraDamage,
+        PointerLight = ExtraDamageElement,
     }
 }

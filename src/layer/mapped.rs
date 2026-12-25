@@ -300,6 +300,7 @@ impl MappedLayer {
             should_block_out,
             xray_pos,
             None,
+            None,
             &mut |elem| push(elem.into()),
         );
     }
@@ -372,6 +373,8 @@ impl MappedLayer {
                 effect,
                 false,
                 xray_pos,
+                // The surface that it belongs to is behind it, and shouldn't get smeared.
+                Some(Rectangle::new(location, self.block_out_buffer.size())),
                 None,
                 &mut |elem| push(elem.into()),
             );

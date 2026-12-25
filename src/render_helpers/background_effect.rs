@@ -5,20 +5,27 @@ use std::time::{Duration, Instant};
 use glam::{Mat3, Vec2};
 use niri_config::CornerRadius;
 use smithay::backend::allocator::format::has_alpha;
-use smithay::backend::renderer::gles::{ffi, GlesError, GlesFrame, GlesRenderer, GlesTexture};
-use smithay::backend::renderer::utils::{import_surface, RendererSurfaceStateUserData};
-use smithay::backend::renderer::{Renderer as _, Texture as _};
-use smithay::utils::{Logical, Point, Rectangle, Scale, Transform};
+use smithay::backend::renderer::gles::{
+    ffi, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform,
+};
+use smithay::backend::renderer::utils::{
+    import_surface, CommitCounter, DamageSnapshot, RendererSurfaceStateUserData,
+};
+use smithay::backend::renderer::{buffer_type, BufferType, Renderer as _, Texture as _};
+use smithay::utils::{Buffer, Logical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::{with_states, SurfaceData};
+use smithay::wayland::single_pixel_buffer::get_single_pixel_buffer;
 use wayland_server::protocol::wl_surface::WlSurface;
 
 use crate::handlers::background_effect::get_cached_blur_region;
 use crate::niri_render_elements;
 use crate::render_helpers::blur::BlurOptions;
-use crate::render_helpers::damage::ExtraDamage;
+use crate::render_helpers::damage::{ExtraDamage, ExtraDamageElement};
 use crate::render_helpers::effect_buffer::EffectFilter;
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
 use crate::render_helpers::oil::{OilOptions, OilThrottle, OilThrottleFrame};
+use crate::render_helpers::shaders::mat3_uniform;
+use crate::render_helpers::sketch::{self, Changed, Contents, Sketch};
 use crate::render_helpers::xray::{XrayElement, XrayPos};
 use crate::render_helpers::{oil, pace, RenderCtx};
 use crate::utils::region::TransformedRegion;
@@ -47,6 +54,12 @@ pub struct BackgroundEffect {
     reveal_last_area: f64,
     /// Appearance of the oil effect in the last rendered frame.
     last_appearance: EffectAppearance,
+    /// Where the oil goes around the surface.
+    sketch: Sketch,
+    /// How the above was last sketched, if it was.
+    look: Option<sketch::Look>,
+    /// Drawn whenever the oil effect appears.
+    seed: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -54,6 +67,7 @@ pub struct Options {
     pub blur: bool,
     pub oil: bool,
     pub oil_strength: Option<f64>,
+    pub oil_spread: Option<f64>,
     pub xray: bool,
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
@@ -108,6 +122,25 @@ pub struct EffectMask {
     pub geo_to_mask: Mat3,
     /// Mask alpha below which the effect is not shown.
     pub threshold: f32,
+    /// How much more alpha than that it takes until the effect is shown fully.
+    pub softness: f32,
+}
+
+impl EffectMask {
+    /// Softness for masking by the alpha of a surface: faint shadows shouldn't be painted at all,
+    /// and everything else fully.
+    pub const SURFACE_SOFTNESS: f32 = 0.15;
+
+    /// Uniforms of the `postprocess_clip_and_mask` program for this mask.
+    pub fn uniforms(&self, reveal: f32) -> [Uniform<'static>; 5] {
+        [
+            Uniform::new("niri_mask", 1i32),
+            mat3_uniform("geo_to_mask", self.geo_to_mask),
+            Uniform::new("mask_threshold", self.threshold),
+            Uniform::new("mask_softness", self.softness),
+            Uniform::new("niri_reveal", reveal),
+        ]
+    }
 }
 
 /// Where a surface's buffer is, for building an [`EffectMask`].
@@ -120,7 +153,22 @@ struct MaskSource {
     src: Rectangle<f64, Logical>,
     /// Size of the buffer in logical coordinates.
     buffer_size: Vec2,
+    transform: Transform,
     y_inverted: bool,
+    /// Damage to the buffer, which also tells when the contents changed.
+    damage: DamageSnapshot<i32, Buffer>,
+    /// Size of the buffer in its own pixels, and how many of them are in a logical one.
+    pixels: Size<i32, Buffer>,
+    buffer_scale: i32,
+}
+
+/// What's known about where a surface shows anything.
+#[derive(Debug, Clone)]
+enum SurfaceAlpha {
+    /// It's opaque or evenly translucent.
+    Even,
+    /// It depends on the buffer.
+    Buffer(MaskSource),
 }
 
 impl MaskSource {
@@ -139,6 +187,7 @@ impl MaskSource {
 
         let mut geo_to_mask =
             Mat3::from_translation(offset * k + c) * Mat3::from_scale(clip_size * k);
+        geo_to_mask = surface_to_buffer(self.transform) * geo_to_mask;
         if self.y_inverted {
             geo_to_mask = Mat3::from_translation(Vec2::new(0., 1.))
                 * Mat3::from_scale(Vec2::new(1., -1.))
@@ -149,8 +198,50 @@ impl MaskSource {
             texture: self.texture.clone(),
             geo_to_mask,
             threshold,
+            softness: EffectMask::SURFACE_SOFTNESS,
         }
     }
+
+    /// What changed since `commit`, relative to the surface.
+    fn damage_since(&self, commit: Option<CommitCounter>) -> Vec<Rectangle<f64, Logical>> {
+        let Some(damage) = self.damage.damage_since(commit) else {
+            return vec![Rectangle::from_size(self.surface.size)];
+        };
+        let size = self.pixels.to_f64();
+        let k = Scale::from((
+            self.surface.size.w / self.src.size.w,
+            self.surface.size.h / self.src.size.h,
+        ));
+        damage
+            .iter()
+            .map(|rect| {
+                let mut rect =
+                    rect.to_f64()
+                        .to_logical(f64::from(self.buffer_scale), self.transform, &size);
+                rect.loc -= self.src.loc;
+                rect.upscale(k)
+            })
+            .collect()
+    }
+}
+
+/// Maps from coordinates on a surface to those in its buffer, both normalized.
+fn surface_to_buffer(transform: Transform) -> Mat3 {
+    let unit = Size::<f64, Logical>::from((1., 1.));
+    let map = |x: f64, y: f64| {
+        // The equivalent for points disagrees about two of the transforms.
+        let point = Rectangle::new(Point::from((x, y)), Size::default());
+        let point = transform.invert().transform_rect_in(point, &unit).loc;
+        Vec2::new(point.x as f32, point.y as f32)
+    };
+    // From the buffer to the surface, like [`Rectangle::to_logical()`], and back.
+    let origin = map(0., 0.);
+    Mat3::from_cols(
+        (map(1., 0.) - origin).extend(0.),
+        (map(0., 1.) - origin).extend(0.),
+        origin.extend(1.),
+    )
+    .inverse()
 }
 
 /// Binds the mask texture to texture unit 1 for the `postprocess_clip_and_mask` program.
@@ -213,7 +304,7 @@ niri_render_elements! {
     BackgroundEffectElement => {
         FramebufferEffect = FramebufferEffectElement,
         Xray = XrayElement,
-        ExtraDamage = ExtraDamage,
+        ExtraDamage = ExtraDamageElement,
     }
 }
 
@@ -231,6 +322,9 @@ impl BackgroundEffect {
             reveal_last_frame: oil::FrameId::default(),
             reveal_last_area: 0.,
             last_appearance: EffectAppearance::default(),
+            sketch: Sketch::default(),
+            look: None,
+            seed: 0.,
         }
     }
 
@@ -268,6 +362,7 @@ impl BackgroundEffect {
             blur,
             oil: effect.oil == Some(true),
             oil_strength: effect.oil_strength,
+            oil_spread: effect.oil_spread,
             xray: effect.xray == Some(true),
             noise: effect.noise,
             saturation: effect.saturation,
@@ -306,8 +401,13 @@ impl BackgroundEffect {
         // the surface suddenly grew a lot, e.g. a pop-up that maps small and then gets its
         // contents, or that swaps its contents for bigger ones.
         let grew = area > self.reveal_last_area * 1.5;
-        if self.reveal_since.is_none() || !frame.follows(self.reveal_last_frame) || grew {
+        let appeared = self.reveal_since.is_none() || !frame.follows(self.reveal_last_frame);
+        if appeared || grew {
             self.reveal_since = Some(now);
+        }
+        // Growing goes on with the same sketch.
+        if appeared {
+            self.seed = sketch::draw_seed();
         }
         self.reveal_last_frame = frame;
         self.reveal_last_area = area;
@@ -338,14 +438,59 @@ impl BackgroundEffect {
         appearance
     }
 
+    /// Sketches the patch of oil around the surface, and extends the effect to fit it.
+    fn sketch(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        params: &mut RenderParams,
+        xray_pos: &mut XrayPos,
+        source: &MaskSource,
+        look: sketch::Look,
+    ) -> Option<EffectMask> {
+        let mut geometry = params.geometry;
+        let area = look.around(geometry, params.scale);
+        let mask = source.mask_for(geometry, self.oil_config.mask_threshold as f32);
+        geometry.loc -= source.surface.loc;
+        let contents = Contents {
+            mask: &mask,
+            geometry,
+            scale: params.scale,
+            commit: Some(source.damage.current_commit()),
+        };
+
+        let before = self.sketch.commit();
+        let (mask, changed) = self
+            .sketch
+            .update(renderer, &contents, look)
+            .map_err(|err| warn!("error sketching around a surface: {err:?}"))
+            .ok()?;
+        match changed {
+            Changed::Nothing => (),
+            Changed::Contents => {
+                for damage in source.damage_since(before) {
+                    let part = sketch::damaged(look, geometry, damage, params.scale);
+                    self.damage.damage(part);
+                }
+            }
+            Changed::All => self.damage.damage_all(),
+        }
+
+        *xray_pos = xray_pos.offset(area.loc - params.geometry.loc);
+        params.geometry = area;
+        // The strokes are the edge, there's nothing to round.
+        params.clip = Some((area, CornerRadius::default()));
+        Some(mask)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         ctx: RenderCtx<GlesRenderer>,
         ns: Option<usize>,
         mut params: RenderParams,
-        xray_pos: XrayPos,
-        mask_source: Option<&MaskSource>,
+        mut xray_pos: XrayPos,
+        alpha: Option<&SurfaceAlpha>,
+        keep_out: Option<Rectangle<f64, Logical>>,
         reveal_override: Option<f32>,
         push: &mut dyn FnMut(BackgroundEffectElement),
     ) {
@@ -372,8 +517,43 @@ impl BackgroundEffect {
             // Oil was the only requested effect.
             return;
         }
+        if oil && alpha.is_none() {
+            // Nothing is known to be painted over all of the geometry, e.g. there's no buffer yet.
+            // Oil is very visible, so it's better to have none than a box of it.
+            return;
+        }
         let area = params.geometry.size.w * params.geometry.size.h;
         let appearance = oil.then(|| self.oil_appearance(reveal_override, area));
+
+        // The oil effect is masked by the surface's own alpha (within the effect region if the
+        // surface requested one), so that it doesn't show through the fully transparent parts of
+        // a surface (e.g. a hidden dock, a transparent full-screen layer, or the margins around a
+        // rounded notification card).
+        let mut mask = None;
+        self.look = None;
+        if let (true, Some(SurfaceAlpha::Buffer(source))) = (oil, alpha) {
+            let spread = self.options.oil_spread.unwrap_or(self.oil_config.spread);
+            // When the surface asks for a region, it gets the effect exactly there.
+            if spread > 0. && params.subregion.is_none() {
+                let look = sketch::Look {
+                    spread,
+                    seed: self.seed,
+                    keep_out: keep_out.map(|mut rect| {
+                        rect.loc -= source.surface.loc;
+                        rect
+                    }),
+                };
+                mask = self.sketch(ctx.renderer, &mut params, &mut xray_pos, source, look);
+                if mask.is_none() {
+                    return;
+                }
+                self.look = Some(look);
+            } else {
+                let clip = params.clip.map_or(params.geometry, |(geo, _)| geo);
+                mask = Some(source.mask_for(clip, self.oil_config.mask_threshold as f32));
+            }
+        }
+        let area = params.geometry.size.w * params.geometry.size.h;
         let damage = self.damage.render(params.geometry);
 
         let blur = self.options.blur && !self.blur_config.off && !oil;
@@ -400,18 +580,6 @@ impl BackgroundEffect {
         };
         let noise = self.options.noise.unwrap_or(noise) as f32;
         let saturation = self.options.saturation.unwrap_or(saturation) as f32;
-
-        // The oil effect is masked by the surface's own alpha (within the effect region if the
-        // surface requested one): it is very visible, so it must not show through the fully
-        // transparent parts of a surface (e.g. a hidden dock, a transparent full-screen layer, or
-        // the margins around a rounded notification card).
-        let mask = if filter == EffectFilter::Oil {
-            let clip = params.clip.map_or(params.geometry, |(geo, _)| geo);
-            let threshold = self.oil_config.mask_threshold as f32;
-            mask_source.map(|source| source.mask_for(clip, threshold))
-        } else {
-            None
-        };
 
         if self.options.xray {
             let Some(xray) = ctx.xray else {
@@ -530,16 +698,17 @@ fn render_params_for_tile(
     })
 }
 
-/// Finds the buffer of a surface for masking a background effect by its alpha.
+/// Finds where a surface shows anything, for masking a background effect by its alpha. Returns
+/// `None` if that's nowhere or not known.
 ///
 /// `surface_geo` is relative to `origin` and gets scaled by `surface_anim_scale`.
-fn mask_source(
+fn surface_alpha(
     renderer: &mut GlesRenderer,
     states: &SurfaceData,
     origin: Point<f64, Logical>,
     surface_geo: Rectangle<f64, Logical>,
     surface_anim_scale: Scale<f64>,
-) -> Option<MaskSource> {
+) -> Option<SurfaceAlpha> {
     // Surfaces are imported for the renderer that draws them. On a TTY that's a multi-GPU renderer,
     // whose textures are of a different type, so make sure that there's a GLES texture too.
     if let Err(err) = import_surface(renderer, states) {
@@ -550,13 +719,14 @@ fn mask_source(
     let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
     let data = data.lock().unwrap();
 
-    // Only plain RGBA buffers can be sampled as a mask.
-    if data.buffer_transform() != Transform::Normal {
-        return None;
+    let buffer = data.buffer()?;
+    if matches!(buffer_type(buffer), Some(BufferType::SinglePixel)) {
+        let pixel = get_single_pixel_buffer(buffer).ok()?;
+        return (pixel.a > 0).then_some(SurfaceAlpha::Even);
     }
     let texture = data.texture::<GlesTexture>(renderer.context_id())?;
     if !texture.format().is_some_and(has_alpha) {
-        return None;
+        return Some(SurfaceAlpha::Even);
     }
 
     let view = data.view()?;
@@ -568,13 +738,17 @@ fn mask_source(
     let mut surface = surface_geo.upscale(surface_anim_scale);
     surface.loc += origin;
 
-    Some(MaskSource {
+    Some(SurfaceAlpha::Buffer(MaskSource {
         texture: texture.clone(),
         surface,
         src: view.src,
         buffer_size: Vec2::new(buffer_size.w as f32, buffer_size.h as f32),
+        transform: data.buffer_transform(),
         y_inverted: texture.is_y_inverted(),
-    })
+        damage: data.damage(),
+        pixels: texture.size(),
+        buffer_scale: data.buffer_scale(),
+    }))
 }
 
 /// A header drawn by a client in a surface of its own, above the main surface.
@@ -608,7 +782,12 @@ impl Header {
                 view.dst.to_f64()
             };
             let surface_geo = Rectangle::new(surface_off, size);
-            let source = mask_source(renderer, states, geometry.loc, surface_geo, Scale::from(1.))?;
+            let origin = geometry.loc;
+            let scale = Scale::from(1.);
+            let alpha = surface_alpha(renderer, states, origin, surface_geo, scale)?;
+            let SurfaceAlpha::Buffer(source) = alpha else {
+                return None;
+            };
             Some(Self {
                 content: source.mask_for(geometry, 0.),
                 height: surface_off.y,
@@ -640,6 +819,14 @@ pub fn damage_surface(states: &SurfaceData) {
     }
 }
 
+/// How the oil around a surface was last sketched, so that something in its place can go on with
+/// the same strokes.
+pub fn sketch_look(states: &SurfaceData) -> Option<sketch::Look> {
+    let effect = states.data_map.get::<SurfaceBackgroundEffect>()?;
+    let look = effect.0.lock().unwrap().look;
+    look
+}
+
 // Silence, Clippy
 // A Smithay user is talking
 #[allow(clippy::too_many_arguments)]
@@ -658,6 +845,7 @@ pub fn render_for_tile(
     effect: niri_config::BackgroundEffect,
     should_block_out: bool,
     xray_pos: XrayPos,
+    keep_out: Option<Rectangle<f64, Logical>>,
     reveal_override: Option<f32>,
     push: &mut dyn FnMut(BackgroundEffectElement),
 ) {
@@ -690,7 +878,7 @@ pub fn render_for_tile(
             return;
         };
 
-        let mask_source = mask_source(
+        let alpha = surface_alpha(
             ctx.renderer,
             states,
             geometry.loc,
@@ -704,9 +892,47 @@ pub fn render_for_tile(
             ns,
             params,
             xray_pos,
-            mask_source.as_ref(),
+            alpha.as_ref(),
+            keep_out,
             reveal_override,
             push,
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotated_buffers_are_masked_where_they_show() {
+        // A buffer rotated by 90 degrees has its rows along the columns of the surface.
+        let size = Size::<i32, Buffer>::from((40, 100));
+        for transform in [
+            Transform::Normal,
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+            Transform::Flipped,
+            Transform::Flipped90,
+            Transform::Flipped180,
+            Transform::Flipped270,
+        ] {
+            let in_buffer = Rectangle::<i32, Buffer>::new((10, 20).into(), (2, 2).into());
+            let on_surface = in_buffer.to_f64().to_logical(1., transform, &size.to_f64());
+            let surface = size.to_f64().to_logical(1., transform);
+            let center = on_surface.loc + on_surface.size.downscale(2.);
+            let uv = glam::Vec3::new(
+                (center.x / surface.w) as f32,
+                (center.y / surface.h) as f32,
+                1.,
+            );
+            let got = surface_to_buffer(transform) * uv;
+            let expected = Vec2::new(11. / 40., 21. / 100.);
+            assert!(
+                (got.truncate() - expected).length() < 1e-5,
+                "{transform:?}: {got} instead of {expected}"
+            );
+        }
+    }
 }

@@ -12,6 +12,7 @@ use crate::render_helpers::blur::BlurProgram;
 use crate::render_helpers::ink::BlotProgram;
 use crate::render_helpers::light;
 use crate::render_helpers::oil::OilProgram;
+use crate::render_helpers::sketch::SketchProgram;
 
 pub struct Shaders {
     pub border: Option<ShaderProgram>,
@@ -34,6 +35,8 @@ pub struct Shaders {
     pub gradient_fade: Option<GlesTexProgram>,
     pub blur: Option<BlurProgram>,
     pub oil: Option<OilProgram>,
+    /// Sketches the patch of oil around a surface.
+    pub sketch: Option<SketchProgram>,
     pub custom_resize: RefCell<Option<ShaderProgram>>,
     pub custom_close: RefCell<Option<ShaderProgram>>,
     pub custom_open: RefCell<Option<ShaderProgram>>,
@@ -263,6 +266,7 @@ impl Shaders {
                     UniformName::new("niri_mask", UniformType::_1i),
                     UniformName::new("geo_to_mask", UniformType::Matrix3x3),
                     UniformName::new("mask_threshold", UniformType::_1f),
+                    UniformName::new("mask_softness", UniformType::_1f),
                     UniformName::new("niri_reveal", UniformType::_1f),
                 ]),
             )
@@ -327,6 +331,12 @@ impl Shaders {
             })
             .ok();
 
+        let sketch = SketchProgram::compile(renderer)
+            .map_err(|err| {
+                warn!("error compiling sketch shaders: {err:?}");
+            })
+            .ok();
+
         Self {
             border,
             ink,
@@ -342,6 +352,7 @@ impl Shaders {
             gradient_fade,
             blur,
             oil,
+            sketch,
             custom_resize: RefCell::new(None),
             custom_close: RefCell::new(None),
             custom_open: RefCell::new(None),

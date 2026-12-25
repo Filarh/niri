@@ -600,12 +600,7 @@ impl FramebufferEffectElement {
             };
 
             let mut uniforms = self.compute_uniforms(crop, frame, lit);
-            uniforms.extend([
-                Uniform::new("niri_mask", 1i32),
-                mat3_uniform("geo_to_mask", mask.geo_to_mask),
-                Uniform::new("mask_threshold", mask.threshold),
-                Uniform::new("niri_reveal", reveal),
-            ]);
+            uniforms.extend(mask.uniforms(reveal));
 
             bind_mask(frame, mask)?;
             let res = frame.render_texture_from_to(

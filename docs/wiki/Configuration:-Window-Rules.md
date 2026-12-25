@@ -954,6 +954,7 @@ Override the background effect options for this window.
 - `blur`: set to `true` to enable blur behind this window, or `false` to force-disable it.
 - `oil`: set to `true` to repaint the background behind this window as an oil painting (<sup>Since: next release</sup>). Takes precedence over `blur`.
 - `oil-strength`: length of the oil paint brush strokes behind this window, relative to the global [`oil`](./Configuration:-Miscellaneous.md#oil) settings, from `0` to `4` (<sup>Since: next release</sup>). Values above `1` give longer, more painterly strokes.
+- `oil-spread`: how far the oil paint goes past what this window shows, in logical pixels, from `0` to `32`, see [`spread`](./Configuration:-Miscellaneous.md#spread) (<sup>Since: next release</sup>). Defaults to `0`, since oil past a window gets onto the windows next to it.
 - `oil-text`: how much text in this window looks painted with a brush, from `0` (off) to `1` (<sup>Since: next release</sup>).
   The letters stay sharp, with bristle streaks, relief, and splatter around them.
   It works for windows with a translucent background, such as terminals, where it can tell the text apart by its opacity.

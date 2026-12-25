@@ -23,7 +23,7 @@ use crate::niri_render_elements;
 use crate::render_helpers::background_effect::{BackgroundEffectElement, SnapshotOil};
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::{ClippedSurfaceRenderElement, RoundedCornerDamage};
-use crate::render_helpers::damage::ExtraDamage;
+use crate::render_helpers::damage::ExtraDamageElement;
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::oil::OilOptions;
 use crate::render_helpers::renderer::NiriRenderer;
@@ -140,7 +140,7 @@ niri_render_elements! {
         Shadow = ShadowRenderElement,
         ClippedSurface = ClippedSurfaceRenderElement<R>,
         Offscreen = OffscreenRenderElement,
-        ExtraDamage = ExtraDamage,
+        ExtraDamage = ExtraDamageElement,
         BackgroundEffect = BackgroundEffectElement,
     }
 }
