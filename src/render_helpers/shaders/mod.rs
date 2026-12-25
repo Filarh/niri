@@ -335,6 +335,7 @@ impl Shaders {
                     UniformName::new("niri_mask", UniformType::_1i),
                     UniformName::new("geo_to_mask", UniformType::Matrix3x3),
                     UniformName::new("painted", UniformType::_1f),
+                    UniformName::new("covered", UniformType::_2f),
                     UniformName::new("niri_flow", UniformType::_1i),
                     UniformName::new("tex_size", UniformType::_2f),
                 ]),

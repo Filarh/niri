@@ -626,6 +626,16 @@ impl FramebufferEffectElement {
         } else {
             0.
         };
+        // Paint that's fully there is opaque. The shader looks around by a logical pixel at most.
+        let is_whole = painted == 1. && alpha == 1.;
+        let is_zoomed_out = f64::from(clamped_dst.size.w) < crop.size.w.floor()
+            || f64::from(clamped_dst.size.h) < crop.size.h.floor();
+        let covered = if is_whole && !is_zoomed_out {
+            let mask = mask.texture.size().to_f64();
+            [0.5 / mask.w as f32, 0.5 / mask.h as f32]
+        } else {
+            [0.; 2]
+        };
 
         let split = self.in_front.split_damage(clamped_dst, damage);
         for (lit, damage) in parts(&split, damage) {
@@ -640,6 +650,7 @@ impl FramebufferEffectElement {
                 Uniform::new("niri_mask", 1i32),
                 mat3_uniform("geo_to_mask", mask.geo_to_mask),
                 Uniform::new("painted", painted),
+                Uniform::new("covered", covered),
                 Uniform::new("niri_flow", 2i32),
                 Uniform::new("tex_size", (size.w as f32, size.h as f32)),
             ];
