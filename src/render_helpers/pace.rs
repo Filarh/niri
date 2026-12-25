@@ -3,6 +3,8 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
+use crate::utils::get_monotonic_time;
+
 thread_local! {
     /// When something that skipped work needs a frame to catch up, if anything does.
     static NEXT_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -30,6 +32,10 @@ pub fn interval(max_fps: u8) -> Duration {
 }
 
 /// Steps at most `max_fps` times per second; 0 is without a limit.
+///
+/// Steps are timed by when their frame gets presented, and so are the frames that this asks for:
+/// one that is only as long after the last frame was drawn can turn out to be too early, and is
+/// then drawn for nothing.
 #[derive(Debug, Default)]
 pub struct Pace {
     last: Option<Duration>,
@@ -42,9 +48,8 @@ impl Pace {
         let since = self
             .last
             .map_or(Duration::MAX, |last| now.saturating_sub(last));
-        let wait = interval(max_fps).saturating_sub(since);
-        if !wait.is_zero() {
-            request_frame(Instant::now() + wait);
+        if since < interval(max_fps) {
+            self.request_next(max_fps);
             return None;
         }
         self.last = Some(now);
@@ -53,7 +58,8 @@ impl Pace {
 
     /// Asks for a frame in time for the next step.
     pub fn request_next(&self, max_fps: u8) {
-        request_frame(Instant::now() + interval(max_fps));
+        let next = self.last.unwrap_or_default() + interval(max_fps);
+        request_frame(Instant::now() + next.saturating_sub(get_monotonic_time()));
     }
 }
 
@@ -71,5 +77,17 @@ mod tests {
         assert_eq!(pace.step(ms(1033), 30), Some(ms(33)));
         assert_eq!(pace.step(ms(1034), 0), Some(ms(1)));
         assert!(take_requested_frame().is_none());
+    }
+
+    #[test]
+    fn the_next_frame_is_not_too_early() {
+        let mut pace = Pace::default();
+        // Drawn some time before it gets presented.
+        let presented = get_monotonic_time() + Duration::from_millis(500);
+        pace.step(presented, 30);
+        let before = Instant::now();
+        pace.request_next(30);
+        let wait = take_requested_frame().unwrap() - before;
+        assert!(wait > interval(30) + Duration::from_millis(400));
     }
 }
