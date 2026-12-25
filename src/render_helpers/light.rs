@@ -10,7 +10,7 @@ use smithay::backend::renderer::Frame as _;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
 use std::cell::{Cell, RefCell};
 
-use super::damage::ExtraDamage;
+use super::damage::{ExtraDamage, ExtraDamageElement};
 use super::pace::Pace;
 use crate::utils::get_monotonic_time;
 
@@ -117,7 +117,7 @@ impl PointerLight {
         scale: f64,
         output_size: Size<i32, Physical>,
         keep: bool,
-    ) -> Option<ExtraDamage> {
+    ) -> Option<ExtraDamageElement> {
         if !self.config.on || !(self.lit || keep) {
             return None;
         }
@@ -407,7 +407,7 @@ mod tests {
 
     niri_render_elements! {
         TestElement => {
-            Light = ExtraDamage,
+            Light = ExtraDamageElement,
             Effect = Effect,
         }
     }

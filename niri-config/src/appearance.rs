@@ -1202,6 +1202,7 @@ pub struct Oil {
     pub levels: u8,
     pub max_fps: u8,
     pub mask_threshold: f64,
+    pub spread: f64,
     pub reveal_ms: u16,
     pub overview_backdrop: f64,
     pub overview_workspaces: f64,
@@ -1221,6 +1222,7 @@ impl Default for Oil {
             levels: 0,
             max_fps: 15,
             mask_threshold: 0.1,
+            spread: 0.,
             reveal_ms: 300,
             overview_backdrop: 0.,
             overview_workspaces: 0.,
@@ -1253,6 +1255,8 @@ pub struct OilPart {
     #[knuffel(child, unwrap(argument))]
     pub mask_threshold: Option<FloatOrInt<0, 1>>,
     #[knuffel(child, unwrap(argument))]
+    pub spread: Option<FloatOrInt<0, 32>>,
+    #[knuffel(child, unwrap(argument))]
     pub reveal_ms: Option<u16>,
     #[knuffel(child, unwrap(argument))]
     pub overview_backdrop: Option<FloatOrInt<0, 4>>,
@@ -1278,6 +1282,7 @@ impl MergeWith<OilPart> for Oil {
             brush,
             letters,
             mask_threshold,
+            spread,
             overview_backdrop,
             overview_workspaces,
             noise,
@@ -1296,6 +1301,8 @@ pub struct BackgroundEffectRule {
     pub oil: Option<bool>,
     #[knuffel(child, unwrap(argument))]
     pub oil_strength: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
+    pub oil_spread: Option<FloatOrInt<0, 32>>,
     #[knuffel(child, unwrap(argument))]
     pub oil_text: Option<FloatOrInt<0, 1>>,
     #[knuffel(child, unwrap(argument))]
@@ -1334,6 +1341,11 @@ pub struct BackgroundEffect {
     /// longer, more painterly strokes.
     pub oil_strength: Option<f64>,
 
+    /// How far the oil paint goes past what the surface shows, in logical pixels.
+    ///
+    /// - `None`: the global setting, or nothing for windows
+    pub oil_spread: Option<f64>,
+
     /// How much text on a translucent window looks painted with a brush, from 0 to 1.
     pub oil_text: Option<f64>,
 
@@ -1353,6 +1365,10 @@ impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
 
         if let Some(x) = part.oil_strength {
             self.oil_strength = Some(x.0);
+        }
+
+        if let Some(x) = part.oil_spread {
+            self.oil_spread = Some(x.0);
         }
 
         if let Some(x) = part.oil_text {
@@ -1738,6 +1754,7 @@ mod tests {
                 levels 8
                 max-fps 0
                 mask-threshold 0.25
+                spread 12
                 reveal-ms 0
                 overview-backdrop 2
                 overview-workspaces 0.5
@@ -1748,6 +1765,7 @@ mod tests {
                 background-effect {
                     oil true
                     oil-strength 1.5
+                    oil-spread 8.5
                 }
             }
 
@@ -1772,6 +1790,7 @@ mod tests {
                 levels: 8,
                 max_fps: 0,
                 mask_threshold: 0.25,
+                spread: 12.,
                 reveal_ms: 0,
                 overview_backdrop: 2.,
                 overview_workspaces: 0.5,
@@ -1790,6 +1809,7 @@ mod tests {
                 xray: Some(false),
                 oil: Some(true),
                 oil_strength: Some(1.5),
+                oil_spread: Some(8.5),
                 ..Default::default()
             }
         );

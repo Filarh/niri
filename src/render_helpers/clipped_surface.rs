@@ -11,7 +11,7 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use super::background_effect::{bind_mask, unbind_mask, Header};
-use super::damage::ExtraDamage;
+use super::damage::{ExtraDamage, ExtraDamageElement};
 use super::light::{self, parts, InFront, Material};
 use super::renderer::{AsGlesFrame as _, NiriRenderer};
 use super::shaders::{mat3_uniform, Shaders};
@@ -36,7 +36,7 @@ pub struct ClippedSurfaceRenderElement<R: NiriRenderer> {
     in_front: InFront,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 pub struct RoundedCornerDamage {
     damage: ExtraDamage,
     corner_radius: CornerRadius,
@@ -410,7 +410,7 @@ impl RoundedCornerDamage {
         }
     }
 
-    pub fn render(&self, geometry: Rectangle<f64, Logical>) -> ExtraDamage {
+    pub fn render(&self, geometry: Rectangle<f64, Logical>) -> ExtraDamageElement {
         self.damage.render(geometry)
     }
 }
