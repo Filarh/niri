@@ -28,7 +28,7 @@ const STICKS: f32 = 0.05;
 /// Thickness that stays where it is, as a stain.
 const STAINS: f32 = 0.05;
 /// Thickness that isn't worth moving.
-const TRACE: f32 = 0.0005;
+const TRACE: f32 = 0.003;
 /// Drag across the strokes of the canvas, per second.
 const LANES: f32 = 12.;
 /// Part of the speed that paint keeps as it turns into a lane.
@@ -36,7 +36,7 @@ const TURNS: f32 = 0.95;
 /// Fastest that paint gets, in logical pixels per second.
 pub const FASTEST: f64 = 950.;
 /// Part of a cell that paint moves at once at most.
-const LEAP: f32 = 0.45;
+const LEAP: f32 = 0.7;
 /// Most times that it does so per frame: paint that is even faster gets a bit less far.
 const MOST_STEPS: f32 = 8.;
 
@@ -79,25 +79,15 @@ struct Cell {
 
 impl Cell {
     fn part(&self, part: f32) -> Self {
-        Self {
-            thickness: self.thickness * part,
-            run: self.run.map(|run| run * part),
-            drain: self.drain.map(|drain| drain * part),
-            pitch: self.pitch * part,
-            heat: self.heat * part,
-            wetness: self.wetness * part,
-        }
+        Self::from(<[f32; 8]>::from(*self).map(|all| all * part))
     }
 
     fn add(&mut self, other: &Self) {
-        self.thickness += other.thickness;
-        self.run[0] += other.run[0];
-        self.run[1] += other.run[1];
-        self.drain[0] += other.drain[0];
-        self.drain[1] += other.drain[1];
-        self.pitch += other.pitch;
-        self.heat += other.heat;
-        self.wetness += other.wetness;
+        let mut sum = <[f32; 8]>::from(*self);
+        for (sum, other) in sum.iter_mut().zip(<[f32; 8]>::from(*other)) {
+            *sum += other;
+        }
+        *self = Self::from(sum);
     }
 
     fn velocity(&self) -> [f32; 2] {
@@ -106,6 +96,36 @@ impl Cell {
 
     fn is_wet(&self) -> bool {
         self.thickness > 0.
+    }
+}
+
+// As one array, all of it is computed at once.
+impl From<Cell> for [f32; 8] {
+    fn from(cell: Cell) -> Self {
+        let ([u, v], [x, y]) = (cell.run, cell.drain);
+        [
+            cell.thickness,
+            u,
+            v,
+            x,
+            y,
+            cell.pitch,
+            cell.heat,
+            cell.wetness,
+        ]
+    }
+}
+
+impl From<[f32; 8]> for Cell {
+    fn from([thickness, u, v, x, y, pitch, heat, wetness]: [f32; 8]) -> Self {
+        Self {
+            thickness,
+            run: [u, v],
+            drain: [x, y],
+            pitch,
+            heat,
+            wetness,
+        }
     }
 }
 
@@ -146,6 +166,15 @@ pub struct Film {
     open: Vec<bool>,
     /// The canvas that the above is for.
     canvas: Visible,
+}
+
+/// What is left of 1 after decaying by `x`: close to `exp(-x)`, for a fraction of its cost.
+fn decay(x: f32) -> f32 {
+    1. / (1. + x + x * x * 0.5)
+}
+
+fn length(x: f32, y: f32) -> f32 {
+    (x * x + y * y).sqrt()
 }
 
 fn middle(x: usize, y: usize) -> Point<f64, Logical> {
@@ -328,24 +357,24 @@ impl Film {
                     let (a, b) = (along.x as f32, along.y as f32);
                     let ahead = u * a + v * b;
                     let aside = v * a - u * b;
-                    let across = aside * (-LANES * (winding * clear) as f32 * dt).exp();
+                    let across = aside * decay(LANES * (winding * clear) as f32 * dt);
                     // It turns into the lane, rather than only being held up by its sides.
-                    let held_up = ahead.hypot(aside) - ahead.hypot(across);
+                    let held_up = length(ahead, aside) - length(ahead, across);
                     let along = ahead + held_up * TURNS;
                     u = along * a - across * b;
                     v = along * b + across * a;
                 }
             }
-            let velocity = [u, v].map(|v| v * (-drag * dt).exp());
-            let speed = velocity[0].hypot(velocity[1]);
+            let velocity = [u, v].map(|v| v * decay(drag * dt));
+            let speed = length(velocity[0], velocity[1]);
             fastest = fastest.max(speed);
 
             let still = RUNS / (RUNS + speed) * dt;
-            let mut left = cell.part((-THINS * still).exp());
+            let mut left = cell.part(decay(THINS * still));
             left.run = velocity.map(|v| v * left.thickness);
-            left.wetness *= (-DRIES * still).exp();
+            left.wetness *= decay(DRIES * still);
             *cell = left;
-            left.thickness > THIN * 0.2 && left.wetness > DRY * left.thickness
+            left.thickness > STAINS && left.wetness > DRY * left.thickness
         });
         fastest
     }

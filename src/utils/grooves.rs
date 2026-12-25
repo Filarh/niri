@@ -73,7 +73,7 @@ impl Grooves {
         heading: Point<f64, Logical>,
     ) -> Option<(Point<f64, Logical>, f64)> {
         let cell = |v: f64, size: f64, count: usize| {
-            let i = (v / size * count as f64).floor();
+            let i = v / size * count as f64;
             (i >= 0. && i < count as f64).then_some(i as usize)
         };
         let x = cell(pos.x, size.w, self.width)?;
@@ -81,7 +81,7 @@ impl Grooves {
         let (x, y) = self.cells[y * self.width + x];
         let (x, y) = (f64::from(x), f64::from(y));
 
-        let clear = x.hypot(y);
+        let clear = (x * x + y * y).sqrt();
         if clear < 0.01 {
             return None;
         }
