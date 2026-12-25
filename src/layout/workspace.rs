@@ -425,8 +425,8 @@ impl<W: LayoutElement> Workspace<W> {
         self.ink.stir(from, to);
     }
 
-    /// Whether the level of a window can be seen while this workspace is on the screen.
-    pub fn shows_level(&self, is_window: impl Fn(&W) -> bool) -> bool {
+    /// Whether a new level of a window needs a redraw while this workspace is on the screen.
+    pub fn needs_redraw_for_level(&self, is_window: impl Fn(&W) -> bool) -> bool {
         let view = Rectangle::from_size(self.view_size);
         let visible = || {
             self.tiles_with_render_positions()
@@ -436,9 +436,12 @@ impl<W: LayoutElement> Workspace<W> {
         if !visible().any(|(tile, geo)| is_window(tile.window()) && geo.overlaps(view)) {
             return false;
         }
-        // The meter paints the canvas, and without it the window has a tint.
-        self.options.layout.level_meter.off
-            || !Visible::new(view, visible().map(|(_, geo)| geo)).is_empty()
+        // Without the meter the window has a tint.
+        if self.options.layout.level_meter.off {
+            return true;
+        }
+        // The meter paints the canvas. Wet paint takes the new level along with its next step.
+        !self.ink.is_wet() && !Visible::new(view, visible().map(|(_, geo)| geo)).is_empty()
     }
 
     pub fn update_config(&mut self, base_options: Rc<Options>) {

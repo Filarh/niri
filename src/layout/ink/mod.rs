@@ -24,6 +24,10 @@ use crate::utils::visible::Visible;
 /// Longest step, unless the pace is slower; after a longer pause the paint has dried unseen.
 const MAX_STEP: Duration = Duration::from_millis(250);
 
+/// Height of the strips that the paint is drawn in, in logical pixels: lower ones follow it more
+/// closely, but there are more of them.
+const STRIP: f64 = 32.;
+
 /// A window as seen by the paint below it.
 pub struct Player<'a> {
     pub source: &'a mut Source,
@@ -52,6 +56,11 @@ impl Ink {
             shown: Visible::default(),
             canvas: RefCell::default(),
         }
+    }
+
+    /// Whether there's paint, which asks for the frames it needs by itself.
+    pub fn is_wet(&self) -> bool {
+        !self.pool.is_empty()
     }
 
     pub fn update_shaders(&mut self) {
@@ -120,7 +129,9 @@ impl Ink {
         }
 
         let blots = self.pool.blots();
-        let parts = self.shown.around(blots.iter().map(|blot| blot.area()));
+        let areas: Vec<_> = blots.iter().map(|blot| blot.area()).collect();
+        let parts = self.shown.around(&areas);
+        let strips = self.shown.strips(&areas, STRIP);
         let stamps = blots.iter().map(|blot| Stamp {
             center: blot.pos,
             axis: blot.axis(),
@@ -136,7 +147,9 @@ impl Ink {
             thin: THIN,
             creep: CREEP as f32,
         };
-        self.canvas.get_mut().update(view.size, look, parts, stamps);
+        self.canvas
+            .get_mut()
+            .update(view.size, look, parts, strips, stamps);
     }
 
     pub fn render(

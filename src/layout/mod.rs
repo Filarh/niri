@@ -1747,10 +1747,8 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// The output where the level of a window can be seen, if any.
-    ///
-    /// It doesn't need a redraw when its level changes otherwise.
-    pub fn output_showing_level(&self, is_window: impl Fn(&W) -> bool) -> Option<&Output> {
+    /// The output that needs a redraw for a new level of a window, if any.
+    pub fn output_to_redraw_for_level(&self, is_window: impl Fn(&W) -> bool) -> Option<&Output> {
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if is_window(move_.tile.window()) {
                 // It's not on any canvas, so there's only the tint.
@@ -1762,7 +1760,7 @@ impl<W: LayoutElement> Layout<W> {
         self.monitors()
             .find(|mon| {
                 mon.workspaces_with_render_geo()
-                    .any(|(ws, _)| ws.shows_level(&is_window))
+                    .any(|(ws, _)| ws.needs_redraw_for_level(&is_window))
             })
             .map(|mon| &mon.output)
     }

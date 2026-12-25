@@ -119,8 +119,10 @@ impl BlotProgram {
 struct Painted {
     /// Covers all of the canvas.
     shader: ShaderRenderElement,
-    /// Don't overlap.
+    /// What gets damaged: few big rectangles.
     parts: Vec<Rectangle<f64, Logical>>,
+    /// What gets drawn: closely around the paint, and without overlaps.
+    strips: Vec<Rectangle<f64, Logical>>,
 }
 
 /// Shows the paint of one canvas.
@@ -143,6 +145,7 @@ pub struct InkCanvas {
     size: Size<f64, Logical>,
     look: Look,
     parts: Vec<Rectangle<f64, Logical>>,
+    strips: Vec<Rectangle<f64, Logical>>,
     vertices: Vec<[f32; VERTEX]>,
     /// Whether what's painted is behind the above.
     outdated: bool,
@@ -167,6 +170,7 @@ impl Default for InkCanvas {
             size: Size::default(),
             look: Look::default(),
             parts: Vec::new(),
+            strips: Vec::new(),
             vertices: Vec::new(),
             outdated: false,
             texture: None,
@@ -181,13 +185,14 @@ impl InkCanvas {
         self.outdated = true;
     }
 
-    /// Takes the next state of the paint. It shows only on `parts` of the canvas, which must not
-    /// overlap.
+    /// Takes the next state of the paint. It shows only on `parts` of the canvas, and is drawn in
+    /// `strips` of them, which must not overlap.
     pub fn update(
         &mut self,
         size: Size<f64, Logical>,
         look: Look,
         parts: impl Iterator<Item = Rectangle<f64, Logical>>,
+        strips: impl Iterator<Item = Rectangle<f64, Logical>>,
         stamps: impl Iterator<Item = Stamp>,
     ) {
         if self.size != size {
@@ -197,6 +202,8 @@ impl InkCanvas {
         self.look = look;
         self.parts.clear();
         self.parts.extend(parts);
+        self.strips.clear();
+        self.strips.extend(strips);
         self.vertices.clear();
         self.vertices.extend(stamps.flat_map(|s| s.vertices()));
         self.outdated = true;
@@ -277,6 +284,7 @@ impl InkCanvas {
         Ok(Some(Rc::new(Painted {
             shader,
             parts: self.parts.clone(),
+            strips: self.strips.clone(),
         })))
     }
 }
@@ -292,7 +300,7 @@ impl Painted {
         let scale = Scale::from((f64::from(size.w) / canvas.w, f64::from(size.h) / canvas.h));
         // Rounds the corners rather than the size, so that neighbors don't overlap.
         let corner = |pos: Point<f64, Logical>| pos.to_physical(scale).to_i32_round();
-        self.parts
+        self.strips
             .iter()
             .map(|part| Rectangle::from_extremities(corner(part.loc), corner(part.loc + part.size)))
             .flat_map(|part| {
@@ -427,7 +435,8 @@ mod tests {
         let rect = |x: f64, w: f64| Rectangle::new(Point::from((x, 0.)), Size::from((w, 10.)));
         let painted = Painted {
             shader: ShaderRenderElement::empty(ProgramType::Ink, Kind::Unspecified),
-            parts: vec![rect(0., 3.3), rect(3.3, 4.4)],
+            parts: Vec::new(),
+            strips: vec![rect(0., 3.3), rect(3.3, 4.4)],
         };
         let canvas = Size::from((20., 10.));
         let size = Size::from((30, 15));

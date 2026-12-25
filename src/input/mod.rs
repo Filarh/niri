@@ -2311,7 +2311,7 @@ impl State {
                         let output = self
                             .niri
                             .layout
-                            .output_showing_level(|mapped| mapped.id().get() == id)
+                            .output_to_redraw_for_level(|mapped| mapped.id().get() == id)
                             .cloned();
                         if let Some(output) = output {
                             self.niri.queue_redraw(&output);

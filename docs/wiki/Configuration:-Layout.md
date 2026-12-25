@@ -97,7 +97,7 @@ layout {
         on
         blot-size 34
         reach 260
-        max-fps 30
+        max-fps 24
         low-color "#ffb3b4"
         high-color "#f2c14e"
         peak-color "#e0304a"
@@ -564,7 +564,7 @@ Only paint that can be seen is kept, computed and drawn: there's none under wind
 
 - `blot-size`: radius of a full blot, in logical pixels.
 - `reach`: how far out from the window the loudest sound pushes the paint, in logical pixels.
-- `max-fps`: how many times per second the paint can move, 0 for no limit.
+- `max-fps`: how many times per second the paint can move, 0 for no limit. The displays can only show whole frames, so it can be a bit less; every step also repaints translucent windows over the paint.
 - `low-color`, `high-color`: color of the paint at the bottom and at the top of the window.
 - `peak-color`: the paint goes towards this color the louder the sound.
 
@@ -573,7 +573,7 @@ layout {
     level-meter {
         blot-size 34
         reach 260
-        max-fps 30
+        max-fps 24
         low-color "#ffb3b4"
         high-color "#f2c14e"
         peak-color "#e0304a"
