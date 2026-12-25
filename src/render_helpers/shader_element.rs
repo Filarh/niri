@@ -13,6 +13,7 @@ use smithay::backend::renderer::DebugFlags;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size};
 
+use super::light::{self, Material};
 use super::renderer::AsGlesFrame;
 use super::resources::Resources;
 use super::shaders::{ProgramType, Shaders};
@@ -309,6 +310,12 @@ impl RenderElement<GlesRenderer> for ShaderRenderElement {
         };
         let mut resources = resources.borrow_mut();
 
+        // Set here rather than by the element, since it changes without the element changing.
+        let light = match self.program {
+            ProgramType::Border => light::uniforms(frame, Some(Material::Edge)).to_vec(),
+            _ => Vec::new(),
+        };
+
         let supports_instancing = frame.capabilities().contains(&Capability::Instancing);
 
         // prepare the vertices
@@ -430,7 +437,7 @@ impl RenderElement<GlesRenderer> for ShaderRenderElement {
                     gl.Uniform1f(shader.0.uniform_tint, tint);
                 }
 
-                for uniform in &*self.additional_uniforms {
+                for uniform in self.additional_uniforms.iter().chain(&light) {
                     let desc =
                         program
                             .additional_uniforms

@@ -1,3 +1,5 @@
+#extension GL_OES_standard_derivatives : enable
+
 precision highp float;
 
 #if defined(DEBUG_FLAGS)
@@ -209,6 +211,8 @@ vec4 gradient_color(vec2 coords) {
 }
 
 float niri_rounding_alpha(vec2 coords, vec2 size, vec4 corner_radius);
+float niri_light_falloff();
+vec4 niri_light_paint(vec4 color, vec2 slope, float falloff);
 
 void main() {
     vec3 coords_geo = input_to_geo * vec3(niri_v_coords, 1.0);
@@ -225,6 +229,12 @@ void main() {
             color = color * (1.0 - niri_rounding_alpha(coords_geo.xy, inner_geo_size, inner_radius));
         }
     }
+
+    // The paint gets thinner towards its edges.
+    vec2 slope = vec2(dFdx(color.a), dFdy(color.a));
+    float light = niri_light_falloff();
+    if (light > 0.0)
+        color = niri_light_paint(color, slope, light);
 
     color = color * niri_alpha;
 

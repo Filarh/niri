@@ -153,8 +153,10 @@ use crate::protocols::output_management::OutputManagementManagerState;
 use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManagerState};
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
 use crate::render_helpers::blur::BlurOptions;
+use crate::render_helpers::damage::ExtraDamage;
 use crate::render_helpers::debug::push_opaque_regions;
 use crate::render_helpers::framebuffer_effect::FramebufferEffectElement;
+use crate::render_helpers::light::{self, PointerLight};
 use crate::render_helpers::oil::OilOptions;
 use crate::render_helpers::overview_oil::OverviewOil;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
@@ -459,6 +461,8 @@ pub struct OutputState {
     pub global: GlobalId,
     /// Oil paint effect over the overview backdrop and workspace cards.
     pub overview_oil: OverviewOil,
+    /// Light that the pointer casts on painted surfaces.
+    pub pointer_light: PointerLight,
     pub frame_clock: FrameClock,
     pub redraw_state: RedrawState,
     pub on_demand_vrr_enabled: bool,
@@ -3122,6 +3126,7 @@ impl Niri {
         let state = OutputState {
             global,
             overview_oil: OverviewOil::new(),
+            pointer_light: PointerLight::default(),
             redraw_state: RedrawState::Idle,
             on_demand_vrr_enabled: false,
             unfinished_animations_remain: false,
@@ -4499,8 +4504,15 @@ impl Niri {
     ) {
         let state = self.output_state.get(output).unwrap();
         let output_scale = Scale::from(output.current_scale().fractional_scale());
+        light::put_out();
+        let push = &mut move |elem: OutputRenderElements<R>| {
+            if Element::is_framebuffer_effect(&elem) {
+                light::add_effect(elem.geometry(output_scale));
+            }
+            push(elem);
+        };
 
-        let push = if self.debug_draw_opaque_regions {
+        let push: &mut dyn FnMut(OutputRenderElements<R>) = if self.debug_draw_opaque_regions {
             &mut move |elem| {
                 push_opaque_regions(&elem, output_scale, push);
                 push(elem);
@@ -4602,6 +4614,15 @@ impl Niri {
         // Get monitor elements.
         let mon = self.layout.monitor_for_output(output).unwrap();
         let zoom = mon.overview_zoom();
+
+        // Light the relief of everything below. A fullscreen window should be left alone, and can
+        // only skip compositing when it's the only thing on the screen.
+        if !mon.render_above_top_layer() {
+            let size = output_size(output).to_physical_precise_round(output_scale);
+            if let Some(elem) = state.pointer_light.light_output(output_scale.x, size) {
+                push(elem.into());
+            }
+        }
 
         // Get layer-shell elements.
         let layer_map = layer_map_for_output(output);
@@ -4815,6 +4836,22 @@ impl Niri {
         push(backdrop);
     }
 
+    fn update_pointer_light(&mut self, output: &Output) {
+        let config = self.config.borrow().pointer_light;
+        let pos = self
+            .tablet_cursor_location
+            .unwrap_or_else(|| self.seat.get_pointer().unwrap().current_location());
+        let pos = self
+            .global_space
+            .output_geometry(output)
+            .map(|geo| geo.to_f64())
+            .filter(|geo| geo.contains(pos))
+            .map(|geo| pos - geo.loc);
+
+        let state = self.output_state.get_mut(output).unwrap();
+        state.pointer_light.update(config, pos);
+    }
+
     pub fn fill_xray_elements(&self, mut ctx: RenderCtx<GlesRenderer>, output: &Output) {
         let _span = tracy_client::span!("Niri::fill_xray_elements");
 
@@ -5007,6 +5044,7 @@ impl Niri {
                 output.name().hash(&mut hasher);
                 hasher.finish()
             });
+            self.update_pointer_light(output);
             res = backend.render(self, output, target_presentation_time);
 
             // Schedule a frame for a rate-limited oil effect to catch up with its contents.
@@ -6924,5 +6962,6 @@ niri_render_elements! {
         FramebufferEffect = FramebufferEffectElement,
         ClosingSurface = ClosingSurfaceRenderElement,
         FullscreenReveal = FullscreenRevealRenderElement,
+        PointerLight = ExtraDamage,
     }
 }

@@ -83,6 +83,7 @@ pub struct Config {
     pub blur: Blur,
     pub oil: Oil,
     pub fullscreen_reveal: FullscreenReveal,
+    pub pointer_light: PointerLight,
     pub gestures: Gestures,
     pub overview: Overview,
     pub environment: Environment,
@@ -202,6 +203,7 @@ where
                 "blur" => m_merge!(blur),
                 "oil" => m_merge!(oil),
                 "fullscreen-reveal" => m_merge!(fullscreen_reveal),
+                "pointer-light" => m_merge!(pointer_light),
                 "gestures" => m_merge!(gestures),
                 "overview" => m_merge!(overview),
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
@@ -1725,6 +1727,19 @@ mod tests {
                     b: 1.0,
                     a: 1.0,
                 },
+            },
+            pointer_light: PointerLight {
+                on: false,
+                radius: 160.0,
+                strength: 1.0,
+                glaze: 0.25,
+                color: Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 1.0,
+                },
+                max_fps: 60,
             },
             gestures: Gestures {
                 dnd_edge_view_scroll: DndEdgeViewScroll {

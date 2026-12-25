@@ -16,7 +16,7 @@ use super::shaders::{mat3_uniform, ProgramType, Shaders};
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::renderer::AsGlesFrame as _;
 
-/// Uniform names of the glow width profile, four values each.
+/// Uniform names of the strokes, four each.
 pub const PROFILE_NAMES: [&str; PROFILE_LEN / 4] = [
     "profile0", "profile1", "profile2", "profile3", "profile4", "profile5",
 ];
@@ -37,8 +37,8 @@ pub const DROP_NAMES: [[&str; 2]; DROPS_LEN] = [
 
 /// Renders a part of a level meter around a window.
 ///
-/// With the glow style, it draws a glow around the window whose width varies along the outline,
-/// with ink drops flying off it. With the arc style, it lights up the window outline from
+/// With the glow style, it lays brush strokes of paint along the outline, each as heavy as its value,
+/// with drops flicked off them. With the arc style, it lights up the window outline from
 /// its bottom center along both sides, in proportion to the level.
 #[derive(Debug, Clone)]
 pub struct LevelMeterRenderElement {
@@ -46,10 +46,10 @@ pub struct LevelMeterRenderElement {
     params: Parameters,
 }
 
-/// Number of glow width values along the outline that the shader takes.
+/// Number of brush strokes along the outline that the shader takes.
 pub const PROFILE_LEN: usize = 24;
 
-/// Number of ink drops that the shader draws at most.
+/// Number of paint drops that the shader draws at most.
 pub const DROPS_LEN: usize = 10;
 
 /// What the meter shows.
@@ -58,11 +58,12 @@ pub struct Visual {
     pub style: LevelMeterStyle,
     /// Width of the arc style meter.
     pub width: f32,
-    /// Widest the glow gets.
+    /// Width of the heaviest strokes along the window.
     pub glow_width: f32,
     pub level: f32,
     pub peak: f32,
-    /// Glow width for equal stretches of the outline from the bottom center clockwise, in [0, 1].
+    /// Strokes for equal stretches of the outline from the bottom center clockwise: the amount of
+    /// paint as the fraction, and a seed for the shape of the stroke as the integer part.
     pub profile: [f32; PROFILE_LEN],
     /// Drops as position, distance, size, alpha, base, neck, and two unused values.
     pub drops: [[f32; 8]; DROPS_LEN],
@@ -187,10 +188,7 @@ impl LevelMeterRenderElement {
             Rc::new([
                 mat3_uniform("input_to_geo", input_to_geo),
                 Uniform::new("win_size", geo_size.to_array()),
-                Uniform::new(
-                    "win_radius",
-                    <[f32; 4]>::from(window_corner_radius).map(f32::abs),
-                ),
+                Uniform::new("win_radius", <[f32; 4]>::from(window_corner_radius)),
                 Uniform::new("style", style),
                 Uniform::new("width", visual.width),
                 Uniform::new("glow_width", visual.glow_width),

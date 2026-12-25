@@ -558,11 +558,13 @@ It is hidden on maximized and fullscreen windows.
 
 There are two styles.
 
-With `style "glow"` (the default), the meter is a glow around the whole window whose width varies along the outline, following a *profile* of values set through IPC, so that each stretch of the outline can swell on its own.
-For example, niri-vu wraps the audio spectrum around the window: bass at the bottom, highs at the top.
-`glow-width` is how far in logical pixels the glow reaches where its profile is at 1.
-Ink *drops* set through IPC pinch off the glow and fly away: a short neck of ink stretches out and snaps, releasing a round drop, up to `splatter-distance` logical pixels further out.
-Where the glow is wider it turns from `low-color` through `high-color` to `peak-color`, and drops are dark `peak-color` ink with a `high-color` rim.
+With `style "glow"` (the default), the meter is paint: 24 brush strokes laid along the outline of the window, following a *profile* of values set through IPC.
+The higher the value, the longer, wider and thicker the stroke, and every beat brings down a new one with a shape of its own.
+For example, niri-vu wraps the audio spectrum around the window: the bass at the bottom, where the brush is broad, and the highs at the top, where it is fine.
+With [painted edges](./Configuration:-Window-Rules.md#geometry-corner-radius), the strokes go on under the ragged edge of the window.
+`glow-width` is the width in logical pixels of a stroke along the window where the profile is at 1; strokes flick away from the window at their end, to almost twice as far.
+*Drops* set through IPC are flicked off the strokes: they stretch out, snap, and fly up to `splatter-distance` logical pixels out.
+The paint goes from `low-color` through `high-color` to `peak-color` the higher the value, half mixed on the brush, so that a stroke has streaks of several.
 
 With `style "arc"`, the lit part starts at the bottom center of the window and grows along both sides in proportion to the level, reaching the top center at level 1, and an optional peak level shows as a small peak-hold mark ahead of it.
 `width` sets how far in logical pixels the arc extends out from the window, and it gets slightly thicker as the level rises.
@@ -584,7 +586,7 @@ layout {
 The level is not saved anywhere: it starts at 0 for new windows and goes away when the window closes.
 
 The profile and drops can only be set through the JSON IPC, see `SetWindowBorderLevel` in the niri-ipc documentation.
-From the command line you can set the level, which the glow follows evenly when no profile is set:
+From the command line you can set the level, which all strokes follow when no profile is set:
 
 ```sh
 # Set the level of the window with id 12, with a peak-hold mark at 0.9 for the arc style.

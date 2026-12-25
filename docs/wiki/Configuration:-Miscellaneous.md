@@ -468,6 +468,35 @@ fullscreen-reveal {
 - `exit-label`, `close-label`: the button labels.
 - `background-color`, `text-color`: the colors of the pill.
 
+### `pointer-light`
+
+<sup>Since: next release</sup>
+
+Makes the pointer a light at a low angle that brings out the relief of the paint around it: the strokes of the oil effect, painted edges, the wallpaper, and the contents of windows and panels.
+
+Off by default.
+There's no light over fullscreen windows, on the lock screen, or in the screenshot UI.
+
+```kdl
+pointer-light {
+    on
+    radius 160
+    strength 1.0
+    glaze 0.25
+    color "#ffffff"
+    max-fps 60
+}
+```
+
+- `radius`: how far the light reaches, in logical pixels.
+- `strength`: how strong the light is, from 0 to 4.
+- `glaze`: how much better the paint below a translucent surface shows where it's lit, from 0 to 1.
+- `color`: color of the glints. White by default.
+- `max-fps`: how many times per second the light can follow the pointer, 0 for no limit.
+
+Moving the light repaints the area around the pointer, but doesn't compute the oil effect again.
+Nothing is repainted while the pointer rests.
+
 ### `oil`
 
 <sup>Since: next release</sup>
