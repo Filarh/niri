@@ -654,9 +654,9 @@ pub struct LevelMeter {
     pub style: LevelMeterStyle,
     /// Width of the arc style meter.
     pub width: f64,
-    /// Widest the glow gets where the profile is at its maximum.
+    /// Width of the strokes where the profile is at its maximum.
     pub glow_width: f64,
-    /// How far out from the glow ink drops fly.
+    /// How far out from the strokes drops fly.
     pub splatter_distance: f64,
     /// Color at the bottom of the scale.
     pub low_color: Color,
@@ -695,7 +695,7 @@ impl MergeWith<LevelMeterPart> for LevelMeter {
 
 #[derive(knuffel::DecodeScalar, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum LevelMeterStyle {
-    /// A glow whose width varies along the outline, with ink drops flying off it.
+    /// Brush strokes along the outline, each as heavy as its value, with drops flicked off them.
     #[default]
     Glow,
     /// An arc that grows from the bottom center along both sides with the level.

@@ -77,7 +77,10 @@ impl Shaders {
 
         let level_meter = ShaderProgram::compile(
             renderer,
-            include_str!("level_meter.frag"),
+            concat!(
+                include_str!("level_meter.frag"),
+                include_str!("rounding_alpha.frag")
+            ),
             &[
                 UniformName::new("input_to_geo", UniformType::Matrix3x3),
                 UniformName::new("win_size", UniformType::_2f),

@@ -16,7 +16,54 @@ pub struct LevelMeter {
     rects: Vec<Rectangle<f64, Logical>>,
     shaders: Vec<LevelMeterRenderElement>,
     level: f32,
+    strokes: [Stroke; PROFILE_LEN],
     config: niri_config::LevelMeter,
+}
+
+/// How far out strokes flick away at most, relative to the glow width. Matches lay_stroke() in
+/// level_meter.frag.
+const PAINT_REACH: f64 = 1.8;
+
+/// Rise of a value that makes the brush come down for a new stroke.
+const NEW_STROKE: f32 = 0.12;
+
+/// Fall of a value that lifts the brush, so that it can come down again.
+const LIFT_BRUSH: f32 = 0.06;
+
+/// Number of stroke shapes before they repeat; each stretch of the outline has its own.
+const SHAPES: u8 = 61;
+
+/// A brush stroke on its stretch of the outline.
+///
+/// The paint follows the value, while the shape stays the same until the next beat, when a new stroke
+/// comes down. This keeps no time of its own: with no new values, nothing changes.
+#[derive(Debug, Default, Clone, Copy)]
+struct Stroke {
+    seed: u8,
+    /// Lowest value since the brush was lifted, or highest value since it came down.
+    extreme: f32,
+    down: bool,
+}
+
+impl Stroke {
+    /// Advances to a value in [0, 1], and returns what the shader takes: seed plus value.
+    fn advance(&mut self, value: f32) -> f32 {
+        if self.down {
+            self.extreme = self.extreme.max(value);
+            if value < self.extreme - LIFT_BRUSH {
+                self.down = false;
+                self.extreme = value;
+            }
+        } else {
+            self.extreme = self.extreme.min(value);
+            if self.extreme + NEW_STROKE < value {
+                self.down = true;
+                self.extreme = value;
+                self.seed = (self.seed + 1) % SHAPES;
+            }
+        }
+        f32::from(self.seed) + value.clamp(0., 0.999)
+    }
 }
 
 impl LevelMeter {
@@ -25,6 +72,7 @@ impl LevelMeter {
             rects: Vec::new(),
             shaders: Vec::new(),
             level: 0.,
+            strokes: Default::default(),
             config,
         }
     }
@@ -64,19 +112,25 @@ impl LevelMeter {
         // How far out the meter draws.
         let reach = match self.config.style {
             LevelMeterStyle::Arc => width,
-            // Only as far as the current glow and drops go: whatever the meter overlaps gets redrawn
+            // Only as far as the current paint and drops go: whatever the meter overlaps gets redrawn
             // with it, including background effects of neighboring windows.
             LevelMeterStyle::Glow => {
-                let max_reach = glow_width + ceil(self.config.splatter_distance);
+                let max_reach = glow_width * PAINT_REACH + ceil(self.config.splatter_distance);
                 f64::min(
                     max_reach,
-                    ceil(glow_reach(glow_width, level, profile, drops)),
+                    ceil(paint_reach(glow_width, level, profile, drops)),
                 )
             }
         };
         let radius = radius.fit_to(win_size.w as f32, win_size.h as f32);
 
-        // Only draw the ring around the window, and the window corners which it rounds.
+        // Only draw the ring around the window, and the window corners which it rounds. Painted
+        // edges also let the meter through between the corners.
+        let painted_reach = if radius.painted {
+            ceil(f64::from(radius.painted_reach()))
+        } else {
+            0.
+        };
         let top_left = ceil(f64::from(radius.top_left));
         let top_right = f64::min(win_size.w - top_left, ceil(f64::from(radius.top_right)));
         let bottom_left = f64::min(win_size.h - top_left, ceil(f64::from(radius.bottom_left)));
@@ -104,7 +158,15 @@ impl LevelMeter {
                 Size::from((bottom_left, bottom_left)),
             ),
         ];
-        let inside = window_geo.subtract_rects(corners);
+        let inside = if radius.painted {
+            let reach = painted_reach.min(win_size.w / 2.).min(win_size.h / 2.);
+            vec![Rectangle::new(
+                Point::from((reach, reach)),
+                win_size - Size::from((reach, reach)).upscale(2.),
+            )]
+        } else {
+            window_geo.subtract_rects(corners)
+        };
 
         let outer = Rectangle::new(
             Point::from((-reach, -reach)),
@@ -113,13 +175,18 @@ impl LevelMeter {
         self.rects = outer.subtract_rects(inside);
         self.shaders.resize_with(self.rects.len(), Default::default);
 
+        let mut profile = resample_profile(profile, level);
+        for (stroke, value) in zip(&mut self.strokes, &mut profile) {
+            *value = stroke.advance(*value);
+        }
+
         let visual = Visual {
             style: self.config.style,
             width: width as f32,
             glow_width: glow_width as f32,
             level,
             peak,
-            profile: resample_profile(profile, level),
+            profile,
             drops: pack_drops(drops),
             low_color: self.config.low_color,
             high_color: self.config.high_color,
@@ -162,26 +229,26 @@ impl LevelMeter {
     }
 }
 
-/// How far out from the window the glow and the ink drops are visible.
-fn glow_reach(glow_width: f64, level: f32, profile: &[f32], drops: &[BorderDrop]) -> f64 {
+/// How far out from the window the strokes and the drops are visible.
+fn paint_reach(glow_width: f64, level: f32, profile: &[f32], drops: &[BorderDrop]) -> f64 {
     let max_profile = if profile.is_empty() {
         level
     } else {
         profile.iter().copied().fold(0., f32::max)
     };
-    // The shader's interpolation overshoots the values by up to an eighth.
-    let glow = glow_width * f64::from((max_profile * 1.125).clamp(0., 1.));
+    // Like the width of a full stroke in the shader.
+    let strokes = glow_width * PAINT_REACH * f64::from(max_profile.clamp(0., 1.)).powf(0.8);
 
     let drops = drops
         .iter()
         .take(DROPS_LEN)
         .filter(|drop| drop.alpha > 0.)
-        // Drops bulge a bit where they join their neck.
-        .map(|drop| drop.distance + drop.size * 1.25)
+        // With the smaller ones next to them.
+        .map(|drop| drop.distance + drop.size * 3.)
         .fold(0., f64::max);
 
     // Leave room for anti-aliasing.
-    f64::max(glow, drops) + 1.
+    f64::max(strokes, drops) + 2.
 }
 
 /// Resamples a profile of any length to the shader's fixed number of values, each for an equal
@@ -232,8 +299,12 @@ mod tests {
 
     #[test]
     fn reach_follows_what_is_drawn() {
-        assert_eq!(glow_reach(16., 0.5, &[], &[]), 10.);
-        assert_eq!(glow_reach(16., 0.5, &[0., 1.], &[]), 17.);
+        let quiet = paint_reach(16., 0.5, &[], &[]);
+        assert!(quiet < 16. * PAINT_REACH);
+        assert_eq!(
+            paint_reach(16., 0.5, &[0., 1.], &[]),
+            16. * PAINT_REACH + 2.
+        );
 
         let mut drop = BorderDrop {
             position: 0.,
@@ -243,8 +314,23 @@ mod tests {
             base: 0.,
             neck: 0.,
         };
-        assert_eq!(glow_reach(16., 0.5, &[], &[drop]), 36.);
+        assert_eq!(paint_reach(16., 0.5, &[], &[drop]), 44.);
         drop.alpha = 0.;
-        assert_eq!(glow_reach(16., 0.5, &[], &[drop]), 10.);
+        assert_eq!(paint_reach(16., 0.5, &[], &[drop]), quiet);
+    }
+
+    #[test]
+    fn a_beat_brings_a_new_stroke_and_nothing_else_does() {
+        let mut stroke = Stroke::default();
+        let seed = |v: f32| v.floor();
+
+        let first = stroke.advance(0.8);
+        // The same value again draws the same, however often it is asked for.
+        assert_eq!(stroke.advance(0.8), first);
+        // Neither do small changes and the decay bring a new one.
+        for value in [0.85, 0.82, 0.6, 0.4, 0.45] {
+            assert_eq!(seed(stroke.advance(value)), seed(first));
+        }
+        assert_ne!(seed(stroke.advance(0.9)), seed(first));
     }
 }
