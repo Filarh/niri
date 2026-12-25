@@ -131,7 +131,8 @@ void main() {
     float apart = sqrt(clamp(1.0 - at(pos).r, 0.0, 1.0));
 
     vec2 outside = max(keep_out.xy - p, p - keep_out.zw);
-    float room = smoothstep(0.0, cover, max(outside.x, outside.y));
+    // A few bristles get there anyway, so that this doesn't end in a line either.
+    float room = smoothstep(0.0, cover, max(outside.x, outside.y) + cover * 1.4 * ragged);
     strokes *= room;
     float close = clamp((mix(0.15, 0.3 + 0.55 * ragged, room) - apart) / 0.15 + 0.5, 0.0, 1.0);
 
