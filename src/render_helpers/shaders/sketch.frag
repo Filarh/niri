@@ -20,7 +20,7 @@ uniform float reach;
 uniform float width;
 uniform float cover;
 
-// Matches the range of the option.
+// Matches the range of the option. `reach` is the longest of the above.
 const int TAPS = 24;
 
 vec4 at(vec2 pos) {
@@ -59,6 +59,8 @@ void main() {
     float below = 0.0;
     for (int i = 0; i <= TAPS; i++) {
         float y = float(i) * step_size;
+        if (y > reach)
+            break;
         float up = at(pos - vec2(0.0, y)).r;
         float down = at(pos + vec2(0.0, y)).r;
         float nearest = max(up, down);
@@ -80,6 +82,8 @@ void main() {
     vec3 near = vec3(0.0);
     for (int i = 0; i <= TAPS; i++) {
         float x = float(i) * step_size;
+        if (x > reach)
+            break;
         vec2 right = at(pos + vec2(x, 0.0)).rg;
         vec2 left = at(pos - vec2(x, 0.0)).rg;
         near.x = max(near.x, max(right.x, left.x) - x * x / (cover * cover));
@@ -108,6 +112,20 @@ void main() {
     vec2 pos = v_coords * size;
     vec2 p = pos + origin;
 
+    vec2 outside = max(keep_out.xy - p, p - keep_out.zw);
+    float ragged = niri_spread(p / 30.0, seed);
+    // A few bristles get there anyway, so that this doesn't end in a line either.
+    float room = smoothstep(0.0, width, max(outside.x, outside.y) + width * ragged);
+
+    // Nothing that can be read is left without paint, no matter where the strokes go.
+    float apart = sqrt(clamp(1.0 - at(pos).r, 0.0, 1.0));
+    float end = mix(0.2, 0.65 + 0.35 * ragged, room);
+    float close = 1.0 - smoothstep(end * 0.1, end, apart);
+    if (close >= 1.0) {
+        gl_FragColor = vec4(1.0);
+        return;
+    }
+
     // Quick, slanted strokes over whatever is there. Each starts and ends elsewhere.
     float slant = mix(0.06, 0.24, dice(0.5, 9.0)) * (step(0.5, dice(0.5, 10.0)) * 2.0 - 1.0);
     float row = floor((p.y - slant * p.x) / width);
@@ -127,17 +145,6 @@ void main() {
         strokes = max(strokes, 1.0 - smoothstep(0.0, 1.0, length(vec2(across * across, along))));
     }
 
-    // Nothing that can be read is left without paint, no matter where the strokes went.
-    float ragged = niri_spread(p / 30.0, seed);
-    float apart = sqrt(clamp(1.0 - at(pos).r, 0.0, 1.0));
-
-    vec2 outside = max(keep_out.xy - p, p - keep_out.zw);
-    // A few bristles get there anyway, so that this doesn't end in a line either.
-    float room = smoothstep(0.0, width, max(outside.x, outside.y) + width * ragged);
-    strokes *= room;
-    float end = mix(0.2, 0.65 + 0.35 * ragged, room);
-    float close = 1.0 - smoothstep(end * 0.1, end, apart);
-
-    gl_FragColor = vec4(max(strokes, close));
+    gl_FragColor = vec4(max(strokes * room, close));
 }
 #endif
