@@ -280,8 +280,9 @@ impl<R: NiriRenderer> Element for ClippedSurfaceRenderElement<R> {
     }
 
     fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
-        // Painted text can be translucent anywhere.
-        if self.oil_text.is_some() {
+        // Painted text can be translucent anywhere, and a header becomes as translucent as the
+        // content.
+        if self.oil_text.is_some() || self.header.is_some() {
             return OpaqueRegions::default();
         }
 

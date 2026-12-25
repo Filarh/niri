@@ -6,7 +6,7 @@ use glam::{Mat3, Vec2};
 use niri_config::CornerRadius;
 use smithay::backend::allocator::format::has_alpha;
 use smithay::backend::renderer::gles::{ffi, GlesError, GlesFrame, GlesRenderer, GlesTexture};
-use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
+use smithay::backend::renderer::utils::{import_surface, RendererSurfaceStateUserData};
 use smithay::backend::renderer::{Renderer as _, Texture as _};
 use smithay::utils::{Logical, Point, Rectangle, Scale, Transform};
 use smithay::wayland::compositor::{with_states, SurfaceData};
@@ -540,6 +540,13 @@ fn mask_source(
     surface_geo: Rectangle<f64, Logical>,
     surface_anim_scale: Scale<f64>,
 ) -> Option<MaskSource> {
+    // Surfaces are imported for the renderer that draws them. On a TTY that's a multi-GPU renderer,
+    // whose textures are of a different type, so make sure that there's a GLES texture too.
+    if let Err(err) = import_surface(renderer, states) {
+        warn!("error importing surface for a mask: {err:?}");
+        return None;
+    }
+
     let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
     let data = data.lock().unwrap();
 
