@@ -220,3 +220,24 @@ fn after_a_long_pause_everything_is_dry_at_once() {
     film.advance(long, size(), None);
     assert!(film.is_empty());
 }
+
+#[test]
+fn paint_that_cannot_drain_dries_too() {
+    // Into a window, and into the corner between two.
+    let right = Rectangle::new(Point::from((480., 0.)), Size::from((720., 640.)));
+    let below = Rectangle::new(Point::from((0., 400.)), Size::from((480., 240.)));
+    for covers in [&[right][..], &[right, below]] {
+        let mut film = film(covers);
+        film.pour(&Pour {
+            drains: Point::from((0.8, 0.6)),
+            thickness: 4.,
+            ..gush(420., 340., 300.)
+        });
+        let mut steps = 0;
+        while !film.is_empty() {
+            advance(&mut film, 1, None);
+            steps += 1;
+            assert!(steps < 24 * 5, "{} cells", film.wet.len());
+        }
+    }
+}

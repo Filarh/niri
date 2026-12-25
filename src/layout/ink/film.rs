@@ -173,6 +173,11 @@ fn decay(x: f32) -> f32 {
     1. / (1. + x + x * x * 0.5)
 }
 
+/// How much of the paint is free to run, rather than held by the canvas.
+fn loose(thickness: f32) -> f32 {
+    (1. - STAINS / thickness).max(0.)
+}
+
 fn length(x: f32, y: f32) -> f32 {
     (x * x + y * y).sqrt()
 }
@@ -369,7 +374,8 @@ impl Film {
             let speed = length(velocity[0], velocity[1]);
             fastest = fastest.max(speed);
 
-            let still = RUNS / (RUNS + speed) * dt;
+            // What only stains the canvas stays, however much pulls at it.
+            let still = RUNS / (RUNS + speed * loose(thickness)) * dt;
             let mut left = cell.part(decay(THINS * still));
             left.run = velocity.map(|v| v * left.thickness);
             left.wetness *= decay(DRIES * still);
@@ -427,7 +433,7 @@ impl Film {
                 continue;
             }
             let (x, y) = (i % columns, i / columns);
-            let loose = 1. - STAINS / cell.thickness;
+            let loose = loose(cell.thickness);
             let [u, v] = cell.velocity();
             let to = |pos: usize, count: usize, v: f32, stride: usize| {
                 if v > 0. {
@@ -442,8 +448,11 @@ impl Film {
             ] {
                 let part = (v.abs() * far).min(0.5) * loose;
                 match to {
-                    // It runs up against what isn't open.
-                    Some(to) if !self.open[to] => self.next[i].run[axis] -= cell.run[axis],
+                    // It runs up against what isn't open, and settles there.
+                    Some(to) if !self.open[to] => {
+                        self.next[i].run[axis] -= cell.run[axis];
+                        self.next[i].drain[axis] -= cell.drain[axis];
+                    }
                     // Too little to ever show would only wet more and more cells.
                     _ if part * cell.thickness < TRACE => (),
                     to => {
