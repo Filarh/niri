@@ -29,22 +29,22 @@ const float NIRI_VARNISH = 0.10;
 
 float niri_noise(vec2 p);
 float niri_paint_height(vec3 rgb);
-float niri_spread(vec2 around, float seed);
 
-// Falls off smoothly to 0 at the reach of the light at most. It isn't a disc: it spreads like paint
-// does, and its shape changes as it wanders over the canvas.
+// Falls off softly, to 0 at the reach of the light at most. It isn't a disc: the canvas bends it, the
+// more the farther it is from the pointer. The bends stay where they are on the canvas, so the shape
+// flows as the light wanders over it.
 float niri_light_falloff() {
     if (niri_light.z <= 0.0)
         return 0.0;
-    vec2 d = (niri_light.xy - gl_FragCoord.xy) / niri_light.z;
-    float r = length(d);
+    vec2 d = (gl_FragCoord.xy - niri_light.xy) / niri_light.z;
+    float r = dot(d, d);
     if (r >= 1.0)
         return 0.0;
-    float reach = 0.6 + 0.4 * smoothstep(0.15, 0.85, niri_spread(d / max(r, 0.001), dot(niri_light.xy, vec2(0.0031, 0.0023))));
-    // Wisps at its edge, that stay where they are on the canvas.
-    r /= reach * (1.0 - 0.2 * niri_noise(gl_FragCoord.xy / 38.0));
-    float t = max(1.0 - r * r, 0.0);
-    return t * t;
+    vec2 canvas = gl_FragCoord.xy / (niri_light.z * 0.6);
+    vec2 bend = vec2(niri_noise(canvas), niri_noise(canvas + 71.0)) - 0.5;
+    d += bend * 0.6 * sqrt(r);
+    float edge = 1.0 - r * r;
+    return exp(-4.5 * dot(d, d)) * edge * edge;
 }
 
 // GGX distribution, normalized to 1 at the peak.
