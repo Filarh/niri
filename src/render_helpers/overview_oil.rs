@@ -22,6 +22,7 @@ use crate::layout::workspace::WorkspaceId;
 use crate::render_helpers::background_effect::{EffectAppearance, RenderParams};
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
 use crate::render_helpers::oil::{self, OilOptions, OilThrottle, OilThrottleFrame};
+use crate::render_helpers::pace;
 use crate::utils::region::TransformedRegion;
 
 #[derive(Debug, Default)]
@@ -145,7 +146,7 @@ impl OverviewOil {
             let t = (opened_at.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.);
             reveal = reveal.min(t * t * (3. - 2. * t));
             if t < 1. {
-                oil::request_catch_up(Instant::now() + Duration::from_millis(16));
+                pace::request_frame(Instant::now() + Duration::from_millis(16));
             }
         }
         if config.off || progress <= 0. {
@@ -161,10 +162,10 @@ impl OverviewOil {
             .filter_map(|(_, card)| card.to_i32_round().intersection(output_i32))
             .collect();
 
-        let mut render = |effect: &mut Option<Effect>,
-                          strength: f64,
-                          rects: Vec<Rectangle<i32, Logical>>,
-                          push: &mut dyn FnMut(FramebufferEffectElement)| {
+        let render = |effect: &mut Option<Effect>,
+                      strength: f64,
+                      rects: Vec<Rectangle<i32, Logical>>,
+                      push: &mut dyn FnMut(FramebufferEffectElement)| {
             // Strengths are stroke lengths relative to the global setting; 0 disables.
             if strength <= 0. {
                 *effect = None;

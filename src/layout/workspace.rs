@@ -18,6 +18,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::SurfaceCachedState;
 
 use super::floating::{FloatingSpace, FloatingSpaceRenderElement};
+use super::ink::Ink;
 use super::scrolling::{
     Column, ColumnWidth, ScrollDirection, ScrollingSpace, ScrollingSpaceRenderElement,
 };
@@ -29,6 +30,7 @@ use super::{
 };
 use crate::animation::Clock;
 use crate::niri_render_elements;
+use crate::render_helpers::ink::InkRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -91,6 +93,9 @@ pub struct Workspace<W: LayoutElement> {
     /// This workspace's shadow in the overview.
     shadow: Shadow,
 
+    /// Wet paint behind the windows.
+    ink: Ink,
+
     /// This workspace's background.
     background_buffer: SolidColorBuffer,
 
@@ -146,6 +151,7 @@ niri_render_elements! {
     WorkspaceRenderElement<R> => {
         Scrolling = ScrollingSpaceRenderElement<R>,
         Floating = FloatingSpaceRenderElement<R>,
+        Ink = InkRenderElement,
     }
 }
 
@@ -263,6 +269,7 @@ impl<W: LayoutElement> Workspace<W> {
             view_size,
             working_area,
             shadow: Shadow::new(shadow_config),
+            ink: Ink::new(),
             background_buffer: SolidColorBuffer::new(view_size, options.layout.background_color),
             output: Some(output),
             clock,
@@ -328,6 +335,7 @@ impl<W: LayoutElement> Workspace<W> {
             view_size,
             working_area,
             shadow: Shadow::new(shadow_config),
+            ink: Ink::new(),
             background_buffer: SolidColorBuffer::new(view_size, options.layout.background_color),
             clock,
             base_options,
@@ -390,6 +398,37 @@ impl<W: LayoutElement> Workspace<W> {
             self.scale.fractional_scale(),
             1.,
         );
+
+        let floating_visible = self.is_floating_visible();
+        let scrolling = self.scrolling.tiles_with_render_positions_mut(false);
+        let floating = self.floating.tiles_with_render_positions_mut(false);
+        let mut players: Vec<_> = floating
+            .filter(|_| floating_visible)
+            .chain(scrolling)
+            .map(|(tile, pos)| tile.ink_player(pos))
+            .collect();
+        self.ink.update(
+            &self.options.layout.level_meter,
+            self.clock.now_unadjusted(),
+            self.view_size,
+            &mut players,
+        );
+    }
+
+    /// Drags the wet paint behind the windows along with the pointer.
+    pub fn stir_ink(&mut self, from: Point<f64, Logical>, to: Point<f64, Logical>) {
+        self.ink.stir(from, to);
+    }
+
+    /// Whether any part of a window can be seen while this workspace is on the screen.
+    pub fn is_in_view(&self, is_window: impl Fn(&W) -> bool) -> bool {
+        let view = Rectangle::from_size(self.view_size);
+        self.tiles_with_render_positions()
+            .any(|(tile, pos, visible)| {
+                visible
+                    && is_window(tile.window())
+                    && Rectangle::new(pos, tile.animated_tile_size()).overlaps(view)
+            })
     }
 
     pub fn update_config(&mut self, base_options: Rc<Options>) {
@@ -438,6 +477,7 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.update_shaders();
         self.floating.update_shaders();
         self.shadow.update_shaders();
+        self.ink.update_shaders();
     }
 
     pub fn windows(&self) -> impl Iterator<Item = &W> + '_ {
@@ -1656,6 +1696,17 @@ impl<W: LayoutElement> Workspace<W> {
             .render(ctx, xray_pos, view_rect, floating_focus_ring, &mut |elem| {
                 push(elem.into())
             });
+    }
+
+    /// Renders the wet paint, which goes behind all windows.
+    pub fn render_ink<R: NiriRenderer>(
+        &self,
+        renderer: &mut R,
+        push: &mut dyn FnMut(WorkspaceRenderElement<R>),
+    ) {
+        let scale = self.scale.fractional_scale();
+        self.ink
+            .render(renderer, scale, &mut |elem| push(elem.into()));
     }
 
     pub fn render_shadow<R: NiriRenderer>(

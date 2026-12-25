@@ -78,8 +78,8 @@ use crate::window::ResolvedWindowRules;
 pub mod closing_window;
 pub mod floating;
 pub mod focus_ring;
+pub mod ink;
 pub mod insert_hint_element;
-pub mod level_meter;
 pub mod monitor;
 pub mod opening_window;
 pub mod scrolling;
@@ -261,18 +261,8 @@ pub trait LayoutElement {
     /// border and focus ring blend towards their level color).
     fn border_level(&self) -> f32;
 
-    /// Peak-hold level in [0, 1] shown by the level meter.
-    fn border_level_peak(&self) -> f32 {
-        0.
-    }
-
-    /// Glow width profile along the outline, in [0, 1], shown by the level meter.
+    /// Level of equal stretches of the outline, in [0, 1], shown by the level meter.
     fn border_level_profile(&self) -> &[f32] {
-        &[]
-    }
-
-    /// Ink drops shown by the level meter.
-    fn border_level_drops(&self) -> &[niri_ipc::BorderDrop] {
         &[]
     }
 
@@ -1749,6 +1739,35 @@ impl<W: LayoutElement> Layout<W> {
                     }
                 }
             }
+        }
+    }
+
+    /// The output where some part of a window can be seen, if any.
+    ///
+    /// What only changes the looks of a window doesn't need a redraw while it can't be seen.
+    pub fn output_showing(&self, is_window: impl Fn(&W) -> bool) -> Option<&Output> {
+        self.monitors()
+            .find(|mon| {
+                mon.workspaces_with_render_geo()
+                    .any(|(ws, _)| ws.is_in_view(&is_window))
+            })
+            .map(|mon| &mon.output)
+    }
+
+    /// Drags the wet paint on an output along with the pointer.
+    pub fn stir_ink(
+        &mut self,
+        output: &Output,
+        from: Point<f64, Logical>,
+        to: Point<f64, Logical>,
+    ) {
+        let Some(mon) = self.monitor_for_output_mut(output) else {
+            return;
+        };
+        let zoom = mon.overview_zoom();
+        for (ws, geo) in mon.workspaces_with_render_geo_mut(true) {
+            let on_canvas = |pos: Point<f64, Logical>| (pos - geo.loc).downscale(zoom);
+            ws.stir_ink(on_canvas(from), on_canvas(to));
         }
     }
 

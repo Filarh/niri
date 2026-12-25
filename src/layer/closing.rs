@@ -17,13 +17,13 @@ use niri_config::CornerRadius;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
-use smithay::backend::renderer::Texture as _;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Transform};
 
 use crate::render_helpers::background_effect::{EffectAppearance, EffectMask, RenderParams};
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
-use crate::render_helpers::oil::{self, OilOptions, OilThrottle, OilThrottleFrame};
+use crate::render_helpers::oil::{OilOptions, OilThrottle, OilThrottleFrame};
+use crate::render_helpers::pace;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::render_to_encompassing_texture;
 use crate::render_helpers::surface::push_elements_from_surface_tree;
@@ -121,7 +121,7 @@ impl ClosingSurface {
             return;
         }
         // Keep frames coming until done.
-        oil::request_catch_up(Instant::now() + Duration::from_millis(16));
+        pace::request_frame(Instant::now() + Duration::from_millis(16));
 
         // Dissolve the oil along brush strokes on the same progress as the snapshot fades.
         let reveal = 1. - t;

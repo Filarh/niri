@@ -1,4 +1,22 @@
-// Light that the pointer casts at a low angle, bringing out the relief of the paint.
+// Light on the relief of paint: the one place that knows how anything painted is lit.
+//
+// `slope` is how much the paint rises, to the right and downwards.
+
+// Where the light of the canvas comes from: the top left.
+const vec2 NIRI_CANVAS_LIGHT = vec2(-0.7, -0.7);
+
+// Makes a premultiplied color lighter or darker, with a bit of gloss.
+vec4 niri_shade(vec4 color, float light) {
+    vec3 rgb = color.rgb * (1.0 + light) + max(light, 0.0) * 0.06 * color.a;
+    return vec4(clamp(rgb, 0.0, color.a), color.a);
+}
+
+// Lights a premultiplied color with the light of the canvas, by at most `limit`.
+vec4 niri_canvas_light(vec4 color, vec2 slope, float limit) {
+    return niri_shade(color, clamp(-dot(slope, NIRI_CANVAS_LIGHT), -limit, limit));
+}
+
+// The pointer casts light at a low angle.
 
 // Position in the framebuffer, reach in pixels (0 for no light), and strength.
 uniform vec4 niri_light;

@@ -9,31 +9,19 @@
 uniform vec2 niri_texel;
 uniform float oil_text;
 
-float oil_hash(vec2 p) {
-    p = fract(p * vec2(0.1031, 0.1030));
-    p += dot(p, p.yx + 33.33);
-    return fract((p.x + p.y) * p.x);
-}
-
-float oil_noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(oil_hash(i), oil_hash(i + vec2(1.0, 0.0)), f.x),
-               mix(oil_hash(i + vec2(0.0, 1.0)), oil_hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
+float niri_hash(vec2 p);
 
 vec4 oil_paint_text(vec2 coords) {
     vec2 p = coords / niri_texel;
 
     // The hand trembles by less than half a pixel.
-    vec2 wobble = vec2(oil_noise(p / vec2(11.0, 7.0)), oil_noise(p / vec2(7.0, 11.0) + 41.0)) - 0.5;
+    vec2 wobble = vec2(niri_noise(p / vec2(11.0, 7.0)), niri_noise(p / vec2(7.0, 11.0) + 41.0)) - 0.5;
     vec2 q = p + wobble * 0.8 * oil_text;
 
     // Bristles of a slanted brush.
     vec2 dir = vec2(0.86, -0.51);
     vec2 normal = vec2(0.51, 0.86);
-    float bristle = oil_noise(vec2(dot(p, dir) / 9.0, dot(p, normal) / 1.1));
+    float bristle = niri_noise(vec2(dot(p, dir) / 9.0, dot(p, normal) / 1.1));
 
     vec4 color = texture2D(tex, q * niri_texel);
     vec4 trail = texture2D(tex, (q - dir * (1.0 + 3.6 * bristle)) * niri_texel);
@@ -50,10 +38,10 @@ vec4 oil_paint_text(vec2 coords) {
 
     // Splatter: up to one drop per cell, with the color of a letter nearby.
     vec2 cell = floor(p / 7.0);
-    if (0.02 < range && oil_hash(cell + 7.0) < 0.3 * oil_text) {
-        vec2 rnd = vec2(oil_hash(cell + 19.0), oil_hash(cell + 53.0));
+    if (0.02 < range && niri_hash(cell + 7.0) < 0.3 * oil_text) {
+        vec2 rnd = vec2(niri_hash(cell + 19.0), niri_hash(cell + 53.0));
         vec2 center = (cell + 0.22 + 0.56 * rnd) * 7.0;
-        float angle = 6.2831853 * oil_hash(cell + 91.0);
+        float angle = 6.2831853 * niri_hash(cell + 91.0);
         vec2 from = center + vec2(cos(angle), sin(angle)) * (4.0 + 4.0 * rnd.y);
         splat = texture2D(tex, from * niri_texel);
         float under = texture2D(tex, center * niri_texel).a;

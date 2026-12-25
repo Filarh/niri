@@ -938,10 +938,8 @@ pub enum Action {
     /// option). This can be used to visualize a changing per-window value, such as the window's
     /// audio level.
     ///
-    /// With the default "glow" style, the meter is brush strokes of paint along the window outline,
-    /// as heavy as the values of `profile`, with `drops` flicked off them. With the "arc"
-    /// style, the lit part grows from the bottom center along both sides in proportion to the
-    /// level, and the optional peak shows a small peak-hold mark.
+    /// The meter is wet paint that comes out from under the window and spreads over the canvas behind
+    /// all windows: beats of the values in `profile` bring out blots and splashes.
     ///
     /// The level is not persisted: it starts at 0 for new windows and goes away when the window
     /// closes. Set it back to 0 to remove it.
@@ -959,23 +957,13 @@ pub enum Action {
         /// Level between 0 and 1.
         level: f64,
 
-        /// Peak-hold level between 0 and 1, shown as a mark when above the level.
-        #[cfg_attr(feature = "clap", arg(long))]
-        peak: Option<f64>,
-
         /// Paint along the window outline, as values between 0 and 1 for equal stretches of it,
         /// starting at the bottom center and going clockwise.
         ///
-        /// Each of the 24 strokes takes the value at its place, and a value that jumps brings down
-        /// a new stroke. If empty, all strokes follow the level.
+        /// If empty, all of the outline follows the level.
         #[cfg_attr(feature = "clap", arg(skip))]
         #[serde(default)]
         profile: Vec<f64>,
-
-        /// Drops of paint flying off the window outline.
-        #[cfg_attr(feature = "clap", arg(skip))]
-        #[serde(default)]
-        drops: Vec<BorderDrop>,
     },
     /// Reload the config file.
     ///
@@ -988,31 +976,6 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         path: Option<String>,
     },
-}
-
-/// A drop of paint flicked off a window's level meter.
-///
-/// While `neck` is above 0, its tail joins the drop to the outline at `base`, thinner the
-/// lower `neck` is; at 0 the drop has snapped off and flies on its own.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct BorderDrop {
-    /// Position of the drop along the window outline between 0 and 1, starting at the bottom
-    /// center and going clockwise: 0.25 is the middle of the left side, 0.5 the top center and
-    /// 0.75 the middle of the right side.
-    pub position: f64,
-    /// How far out from the window the drop is, in logical pixels.
-    pub distance: f64,
-    /// Radius of the drop, in logical pixels.
-    pub size: f64,
-    /// Opacity between 0 and 1.
-    pub alpha: f64,
-    /// Position along the outline where the drop broke off, like `position`.
-    #[serde(default)]
-    pub base: f64,
-    /// Thickness of the neck joining the drop to the outline, between 0 (snapped off) and 1.
-    #[serde(default)]
-    pub neck: f64,
 }
 
 /// Change in window or column size.

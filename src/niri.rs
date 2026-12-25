@@ -4849,7 +4849,9 @@ impl Niri {
             .map(|geo| pos - geo.loc);
 
         let state = self.output_state.get_mut(output).unwrap();
-        state.pointer_light.update(config, pos);
+        if let Some((from, to)) = state.pointer_light.update(config, pos) {
+            self.layout.stir_ink(output, from, to);
+        }
     }
 
     pub fn fill_xray_elements(&self, mut ctx: RenderCtx<GlesRenderer>, output: &Output) {
@@ -5048,7 +5050,7 @@ impl Niri {
             res = backend.render(self, output, target_presentation_time);
 
             // Schedule a frame for a rate-limited oil effect to catch up with its contents.
-            if let Some(deadline) = crate::render_helpers::oil::take_catch_up_request() {
+            if let Some(deadline) = crate::render_helpers::pace::take_requested_frame() {
                 self.schedule_oil_catch_up(deadline);
             }
         }

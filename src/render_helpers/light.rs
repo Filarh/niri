@@ -1,19 +1,18 @@
 //! Light that the pointer casts on the relief of painted surfaces.
 //!
 //! The light isn't a layer of its own: every surface that has relief lights itself while it's
-//! drawn, with the function from `light.frag`. This module only knows where the light is, and
+//! drawn, with the function from `relief.frag`. This module only knows where the light is, and
 //! damages the area around it when it moves.
-
-use std::cell::{Cell, RefCell};
-use std::time::{Duration, Instant};
 
 use niri_config::PointerLight as Config;
 use smithay::backend::renderer::gles::{GlesFrame, Uniform, UniformName, UniformType};
 use smithay::backend::renderer::Frame as _;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
+use std::cell::{Cell, RefCell};
 
 use super::damage::ExtraDamage;
-use super::oil;
+use super::pace::Pace;
+use crate::utils::get_monotonic_time;
 
 /// Moves smaller than this many logical pixels don't move the light.
 const MIN_MOVE: f64 = 2.;
@@ -34,6 +33,8 @@ pub enum Material {
     Surface,
     /// A solid color with painted edges.
     Edge,
+    /// Wet paint, the glossiest.
+    Wet,
 }
 
 /// Light on an output, in its physical coordinates.
@@ -54,13 +55,19 @@ pub struct PointerLight {
     /// Where the light is, or last was if it isn't lit.
     pos: Point<f64, Logical>,
     lit: bool,
-    last_move: Option<Instant>,
+    pace: Pace,
     damage: ExtraDamage,
 }
 
 impl PointerLight {
     /// Moves the light to the pointer, or puts it out if the pointer isn't on this output.
-    pub fn update(&mut self, config: Config, pointer: Option<Point<f64, Logical>>) {
+    ///
+    /// Returns from where to where a light that was already lit has moved.
+    pub fn update(
+        &mut self,
+        config: Config,
+        pointer: Option<Point<f64, Logical>>,
+    ) -> Option<(Point<f64, Logical>, Point<f64, Logical>)> {
         if self.config != config {
             self.config = config;
             self.damage.damage_all();
@@ -71,31 +78,31 @@ impl PointerLight {
                 self.lit = false;
                 self.damage.damage_all();
             }
-            return;
+            return None;
         };
 
-        if !self.lit {
+        let from = self.lit.then_some(self.pos);
+        if from.is_none() {
             self.lit = true;
             self.damage.damage_all();
         } else {
             let moved = pos - self.pos;
             if moved.x.abs().max(moved.y.abs()) < MIN_MOVE {
-                return;
+                return None;
             }
 
             // Lighting a new place repaints it, so don't do that on every frame of a fast display.
-            if let (Some(last), true) = (self.last_move, config.max_fps > 0) {
-                // Leave some room for frames not being evenly spaced.
-                let next = last + Duration::from_secs_f64(0.9 / f64::from(config.max_fps));
-                if Instant::now() < next {
-                    oil::request_catch_up(next);
-                    return;
-                }
+            if self
+                .pace
+                .step(get_monotonic_time(), config.max_fps)
+                .is_none()
+            {
+                return None;
             }
         }
 
         self.pos = pos;
-        self.last_move = Some(Instant::now());
+        from.map(|from| (from, pos))
     }
 
     /// Lights the output that is about to be rendered, and returns the element that repaints the
@@ -235,7 +242,7 @@ pub fn uniform_names() -> [UniformName<'static>; 3] {
     ]
 }
 
-/// Uniforms for `light.frag`, without light if there's no `material`; call while drawing.
+/// Uniforms for `relief.frag`, without light if there's no `material`; call while drawing.
 pub fn uniforms(frame: &GlesFrame<'_, '_>, material: Option<Material>) -> [Uniform<'static>; 3] {
     let output_size = frame.output_size();
     // Something of a different size is a texture or a screencast rather than the output.
@@ -256,6 +263,7 @@ pub fn uniforms(frame: &GlesFrame<'_, '_>, material: Option<Material>) -> [Unifo
         Material::Oil => (16., 0., light.strength * 1.6),
         Material::Surface => (3., light.glaze, light.strength),
         Material::Edge => (1.5, 0., light.strength),
+        Material::Wet => (9., 0., light.strength * 1.6),
     };
 
     [
@@ -417,7 +425,7 @@ mod tests {
         let mut tracker = OutputDamageTracker::new(output(), 1., Transform::Normal);
         let mut light = PointerLight::default();
         let mut frame = |x: f64| {
-            light.last_move = None;
+            light.pace = Pace::default();
             light.update(config(), Some(Point::from((x, 250.))));
             let elem = light.light_output(1., output()).unwrap();
             put_out();

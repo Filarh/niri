@@ -95,10 +95,9 @@ layout {
     level-meter {
         // off
         on
-        style "glow"
-        glow-width 16
-        splatter-distance 40
-        width 4
+        blot-size 34
+        reach 260
+        max-fps 30
         low-color "#ffb3b4"
         high-color "#f2c14e"
         peak-color "#e0304a"
@@ -551,31 +550,30 @@ layout {
 Every window has a *border level* between 0 and 1, which external tools can set through IPC to visualize a changing per-window value, such as the window's audio level.
 For example, [niri-vu](https://github.com/Filarh/niri-vu) sets it to the audio level of every window that plays sound.
 
-While a window's level is above 0, the level meter lights up around it.
-It is drawn outside the window like the focus ring and on top of the focus ring, takes no space in the layout, and shows on every window with a level, focused or not, without needing the focus ring or the border to be on.
-At level 0 (the default) nothing is drawn, so windows look exactly as usual.
-It is hidden on maximized and fullscreen windows.
+While a window's level is above 0, wet paint comes out from under it and spreads over the canvas behind all windows.
+At level 0 (the default) nothing is drawn, and the paint that's left dries.
 
-There are two styles.
+The paint follows a *profile* of values along the outline of the window, set through IPC.
+Every beat of a value brings out a blot, hard beats throw droplets far out, and paint keeps seeping out while the value stays high.
+Blots glide, flow together, thin out until the canvas shows through, and are gone.
+For example, niri-vu wraps the audio spectrum around the window: the bass at the bottom, in big blots, and the highs at the top, in small ones.
 
-With `style "glow"` (the default), the meter is paint: 24 brush strokes laid along the outline of the window, following a *profile* of values set through IPC.
-The higher the value, the longer, wider and thicker the stroke, and every beat brings down a new one with a shape of its own.
-For example, niri-vu wraps the audio spectrum around the window: the bass at the bottom, where the brush is broad, and the highs at the top, where it is fine.
-With [painted edges](./Configuration:-Window-Rules.md#geometry-corner-radius), the strokes go on under the ragged edge of the window.
-`glow-width` is the width in logical pixels of a stroke along the window where the profile is at 1; strokes flick away from the window at their end, to almost twice as far.
-*Drops* set through IPC are flicked off the strokes: they stretch out, snap, and fly up to `splatter-distance` logical pixels out.
-The paint goes from `low-color` through `high-color` to `peak-color` the higher the value, half mixed on the brush, so that a stroke has streaks of several.
+The paint has a relief like everything else that's painted: the [pointer light](./Configuration:-Miscellaneous.md#pointer-light) lights it, and while that's on, the pointer also drags wet paint along.
 
-With `style "arc"`, the lit part starts at the bottom center of the window and grows along both sides in proportion to the level, reaching the top center at level 1, and an optional peak level shows as a small peak-hold mark ahead of it.
-`width` sets how far in logical pixels the arc extends out from the window, and it gets slightly thicker as the level rises.
-The colors go along the scale: `low-color` at the bottom, blending into `high-color` in the upper middle, and into `peak-color` near the top, which also colors the peak-hold mark.
+Only paint that can be seen is kept, computed and drawn: there's none under windows, on hidden workspaces, or around a window that fills the screen.
+
+- `blot-size`: radius of a full blot, in logical pixels.
+- `reach`: how far out from the window the loudest sound pushes the paint, in logical pixels.
+- `max-fps`: how many times per second the paint can move, 0 for no limit.
+- `low-color`, `high-color`: color of the paint at the bottom and at the top of the window.
+- `peak-color`: the paint goes towards this color the louder the sound.
 
 ```kdl
 layout {
     level-meter {
-        style "glow"
-        glow-width 16
-        splatter-distance 40
+        blot-size 34
+        reach 260
+        max-fps 30
         low-color "#ffb3b4"
         high-color "#f2c14e"
         peak-color "#e0304a"
@@ -583,14 +581,15 @@ layout {
 }
 ```
 
+`style`, `width`, `glow-width` and `splatter-distance` from earlier versions are accepted but do nothing.
+
 The level is not saved anywhere: it starts at 0 for new windows and goes away when the window closes.
 
-The profile and drops can only be set through the JSON IPC, see `SetWindowBorderLevel` in the niri-ipc documentation.
-From the command line you can set the level, which all strokes follow when no profile is set:
+The profile can only be set through the JSON IPC, see `SetWindowBorderLevel` in the niri-ipc documentation.
+From the command line you can set the level, which all of the outline follows when no profile is set:
 
 ```sh
-# Set the level of the window with id 12, with a peak-hold mark at 0.9 for the arc style.
-niri msg action set-window-border-level --id 12 0.75 --peak 0.9
+niri msg action set-window-border-level --id 12 0.75
 
 # Remove it.
 niri msg action set-window-border-level --id 12 0

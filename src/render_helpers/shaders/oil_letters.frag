@@ -14,6 +14,8 @@ uniform sampler2D brushes;
 uniform vec2 size;
 uniform float amount;
 
+vec4 niri_shade(vec4 color, float light);
+
 vec3 bg, dir;
 
 // How much of a mark there is at a point.
@@ -49,7 +51,7 @@ void main() {
     float light = clamp((paint.g - 0.5) * 0.9 + (near - far) * 0.12, -0.25, 0.25);
 
     // Where it presses less, more of the color underneath mixes in.
-    vec3 rgb = mix(bg, color.rgb, 0.72 + 0.28 * lift) * (1.0 + light);
+    vec4 paint_color = niri_shade(vec4(mix(bg, color.rgb, 0.72 + 0.28 * lift), 1.0), light);
     float a = clamp(m, 0.0, 1.0) * text * amount;
-    gl_FragColor = vec4(min(rgb, vec3(1.0)) * a, a);
+    gl_FragColor = paint_color * a;
 }

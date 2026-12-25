@@ -313,6 +313,7 @@ impl RenderElement<GlesRenderer> for ShaderRenderElement {
         // Set here rather than by the element, since it changes without the element changing.
         let light = match self.program {
             ProgramType::Border => light::uniforms(frame, Some(Material::Edge)).to_vec(),
+            ProgramType::Ink => light::uniforms(frame, Some(Material::Wet)).to_vec(),
             _ => Vec::new(),
         };
 

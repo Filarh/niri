@@ -1,25 +1,11 @@
-float niri_edge_hash(vec2 p) {
-    p = fract(p * vec2(0.1031, 0.1030));
-    p += dot(p, p.yx + 33.33);
-    return fract((p.x + p.y) * p.x);
-}
-
-float niri_edge_noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(niri_edge_hash(i), niri_edge_hash(i + vec2(1.0, 0.0)), f.x),
-               mix(niri_edge_hash(i + vec2(0.0, 1.0)), niri_edge_hash(i + 1.0), f.x), f.y);
-}
-
 // One edge, as left by brush strokes along it: `dist` is the distance to it, `along` is the
 // position along it, and `corner` is the distance to the nearest corner.
 float niri_painted_edge(float dist, float along, float corner, float seed, float radius) {
     if (dist >= radius * 2.0)
         return 1.0;
 
-    float sway = niri_edge_noise(vec2(along / 70.0, seed));
-    float bristle = niri_edge_noise(vec2(along / 34.0 + seed * 3.0, dist * 0.8 + seed * 7.0));
+    float sway = niri_noise(vec2(along / 70.0, seed));
+    float bristle = niri_noise(vec2(along / 34.0 + seed * 3.0, dist * 0.8 + seed * 7.0));
 
     // Strokes begin and end at the corners, so they are the most ragged there.
     float end = clamp(1.0 - corner / (radius * 1.9), 0.0, 1.0);

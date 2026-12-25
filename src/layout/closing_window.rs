@@ -19,7 +19,8 @@ use crate::animation::Animation;
 use crate::niri_render_elements;
 use crate::render_helpers::background_effect::{EffectAppearance, RenderParams, SnapshotOil};
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
-use crate::render_helpers::oil::{self, OilThrottle, OilThrottleFrame};
+use crate::render_helpers::oil::{OilThrottle, OilThrottleFrame};
+use crate::render_helpers::pace;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::shader_element::ShaderRenderElement;
 use crate::render_helpers::shaders::{mat3_uniform, ProgramType, Shaders};
@@ -235,7 +236,7 @@ impl ClosingWindow {
         if oil.throttle.is_pending() {
             match next_recompute {
                 None => effect.damage(),
-                Some(next) => oil::request_catch_up(next),
+                Some(next) => pace::request_frame(next),
             }
         }
 

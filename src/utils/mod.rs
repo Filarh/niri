@@ -43,6 +43,7 @@ pub mod signals;
 pub mod spawning;
 pub mod transaction;
 pub mod vblank_throttle;
+pub mod visible;
 pub mod watcher;
 pub mod xwayland;
 

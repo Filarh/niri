@@ -28,6 +28,8 @@ use smithay::backend::renderer::{ContextId, Renderer as _, Texture as _};
 use smithay::gpu_span_location;
 use smithay::utils::{Buffer, Size};
 
+use super::gl_pass::{bind_texture, draw_quad, set_target};
+use super::pace::request_frame;
 use crate::render_helpers::shaders::Shaders;
 
 /// How much smaller the picture that the strokes are planned on is.
@@ -80,9 +82,6 @@ const LAYERS: [Layer; 3] = [
 ];
 
 thread_local! {
-    /// When a throttled oil effect needs a frame to catch up with its contents, if any.
-    static CATCH_UP_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
-
     /// Per-output frame sequence numbers, to tell when an effect appears.
     static FRAMES: std::cell::RefCell<std::collections::HashMap<u64, u64>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
@@ -124,20 +123,6 @@ pub fn current_frame() -> FrameId {
     CURRENT_FRAME.get()
 }
 
-/// Asks for a frame at `deadline`, so that a throttled oil effect can catch up with its contents
-/// even if nothing else changes by then.
-pub fn request_catch_up(deadline: Instant) {
-    let deadline = CATCH_UP_DEADLINE
-        .get()
-        .map_or(deadline, |current| current.min(deadline));
-    CATCH_UP_DEADLINE.set(Some(deadline));
-}
-
-/// Returns and clears the earliest requested catch-up frame time.
-pub fn take_catch_up_request() -> Option<Instant> {
-    CATCH_UP_DEADLINE.take()
-}
-
 /// Rate limiting of oil recomputation under continuous damage.
 ///
 /// A painting doesn't need to follow the contents behind it at the full frame rate: in between
@@ -177,7 +162,7 @@ impl OilThrottle {
 
     pub fn skipped(&self, next_recompute: Instant) {
         self.pending.set(true);
-        request_catch_up(next_recompute);
+        request_frame(next_recompute);
     }
 }
 
@@ -344,8 +329,14 @@ impl StrokeProgram {
         let program = unsafe {
             link_program(
                 gl,
-                include_str!("shaders/oil_stroke.vert"),
-                include_str!("shaders/oil_stroke.frag"),
+                concat!(
+                    include_str!("shaders/oil_stroke.vert"),
+                    include_str!("shaders/noise.frag")
+                ),
+                concat!(
+                    include_str!("shaders/oil_stroke.frag"),
+                    include_str!("shaders/relief.frag")
+                ),
             )?
         };
 
@@ -373,8 +364,14 @@ impl LettersProgram {
         let program = unsafe {
             link_program(
                 gl,
-                include_str!("shaders/oil_letters.vert"),
-                include_str!("shaders/oil_letters.frag"),
+                concat!(
+                    include_str!("shaders/oil_letters.vert"),
+                    include_str!("shaders/noise.frag")
+                ),
+                concat!(
+                    include_str!("shaders/oil_letters.frag"),
+                    include_str!("shaders/relief.frag")
+                ),
             )?
         };
 
@@ -417,8 +414,14 @@ impl OilProgram {
                     .context("error compiling oil_clean shader")?;
                 let letters =
                     LettersProgram::compile(gl).context("error compiling oil_letters shader")?;
-                let brushes = PassProgram::compile(gl, include_str!("shaders/oil_brushes.frag"))
-                    .context("error compiling oil_brushes shader")?;
+                let brushes = PassProgram::compile(
+                    gl,
+                    concat!(
+                        include_str!("shaders/oil_brushes.frag"),
+                        include_str!("shaders/noise.frag")
+                    ),
+                )
+                .context("error compiling oil_brushes shader")?;
 
                 let atlas = paint_atlas(gl, &brushes);
                 gl.DeleteProgram(brushes.program);
@@ -874,48 +877,6 @@ unsafe fn run_pass(
     bind_texture(gl, 0, src);
     set_target(gl, dst.tex_id(), dst.size());
     draw_quad(gl, program.attrib_vert);
-}
-
-unsafe fn bind_texture(gl: &ffi::Gles2, unit: u32, texture: &GlesTexture) {
-    gl.ActiveTexture(ffi::TEXTURE0 + unit);
-    gl.BindTexture(ffi::TEXTURE_2D, texture.tex_id());
-    for (name, value) in [
-        (ffi::TEXTURE_MIN_FILTER, ffi::LINEAR),
-        (ffi::TEXTURE_MAG_FILTER, ffi::LINEAR),
-        (ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE),
-        (ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE),
-    ] {
-        gl.TexParameteri(ffi::TEXTURE_2D, name, value as i32);
-    }
-}
-
-/// Attaches a texture to the bound framebuffer.
-unsafe fn set_target(gl: &ffi::Gles2, tex: ffi::types::GLuint, size: Size<i32, Buffer>) {
-    gl.Viewport(0, 0, size.w, size.h);
-    gl.FramebufferTexture2D(
-        ffi::DRAW_FRAMEBUFFER,
-        ffi::COLOR_ATTACHMENT0,
-        ffi::TEXTURE_2D,
-        tex,
-        0,
-    );
-}
-
-/// Draws a full-size quad. The program must already be in use.
-unsafe fn draw_quad(gl: &ffi::Gles2, attrib_vert: ffi::types::GLint) {
-    let vertices: [f32; 12] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0];
-    gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
-    gl.EnableVertexAttribArray(attrib_vert as u32);
-    gl.VertexAttribPointer(
-        attrib_vert as u32,
-        2,
-        ffi::FLOAT,
-        ffi::FALSE,
-        0,
-        vertices.as_ptr().cast(),
-    );
-    gl.DrawArrays(ffi::TRIANGLES, 0, 6);
-    gl.DisableVertexAttribArray(attrib_vert as u32);
 }
 
 #[cfg(test)]

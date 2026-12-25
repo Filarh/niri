@@ -24,7 +24,8 @@ use crate::niri_render_elements;
 use crate::render_helpers::background_effect::{EffectAppearance, RenderParams};
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
 use crate::render_helpers::memory::MemoryBuffer;
-use crate::render_helpers::oil::{self, OilOptions, OilThrottle, OilThrottleFrame};
+use crate::render_helpers::oil::{OilOptions, OilThrottle, OilThrottleFrame};
+use crate::render_helpers::pace;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
@@ -316,7 +317,7 @@ impl FullscreenReveal {
                 if self.oil_throttle.is_pending() {
                     match next_recompute {
                         None => effect.damage(),
-                        Some(next) => oil::request_catch_up(next),
+                        Some(next) => pace::request_frame(next),
                     }
                 }
                 OilThrottleFrame {

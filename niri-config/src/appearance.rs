@@ -647,22 +647,21 @@ pub struct InsertHintPart {
     pub gradient: Option<Gradient>,
 }
 
-/// Level meter drawn around windows with a level set through IPC.
+/// Level meter: wet paint that comes out from under windows with a level set through IPC.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LevelMeter {
     pub off: bool,
-    pub style: LevelMeterStyle,
-    /// Width of the arc style meter.
-    pub width: f64,
-    /// Width of the strokes where the profile is at its maximum.
-    pub glow_width: f64,
-    /// How far out from the strokes drops fly.
-    pub splatter_distance: f64,
-    /// Color at the bottom of the scale.
+    /// Radius of a full blot of paint.
+    pub blot_size: f64,
+    /// How far out the paint goes at the top of the scale.
+    pub reach: f64,
+    /// Most steps per second of the paint, 0 for no limit.
+    pub max_fps: u8,
+    /// Color of the bass.
     pub low_color: Color,
-    /// Color in the upper middle of the scale.
+    /// Color of the highs.
     pub high_color: Color,
-    /// Color at the top of the scale and of the peak-hold mark.
+    /// Color of the loudest beats.
     pub peak_color: Color,
 }
 
@@ -670,10 +669,9 @@ impl Default for LevelMeter {
     fn default() -> Self {
         Self {
             off: false,
-            style: LevelMeterStyle::Glow,
-            width: 4.,
-            glow_width: 16.,
-            splatter_distance: 40.,
+            blot_size: 34.,
+            reach: 260.,
+            max_fps: 30,
             low_color: Color::from_rgba8_unpremul(0xff, 0xb3, 0xb4, 255),
             high_color: Color::from_rgba8_unpremul(0xf2, 0xc1, 0x4e, 255),
             peak_color: Color::from_rgba8_unpremul(0xe0, 0x30, 0x4a, 255),
@@ -688,40 +686,39 @@ impl MergeWith<LevelMeterPart> for LevelMeter {
             self.off = false;
         }
 
-        merge!((self, part), width, glow_width, splatter_distance);
-        merge_clone!((self, part), style, low_color, high_color, peak_color);
+        merge!((self, part), blot_size, reach);
+        merge_clone!((self, part), max_fps, low_color, high_color, peak_color);
     }
 }
 
-#[derive(knuffel::DecodeScalar, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum LevelMeterStyle {
-    /// Brush strokes along the outline, each as heavy as its value, with drops flicked off them.
-    #[default]
-    Glow,
-    /// An arc that grows from the bottom center along both sides with the level.
-    Arc,
-}
-
-#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
 pub struct LevelMeterPart {
     #[knuffel(child)]
     pub off: bool,
     #[knuffel(child)]
     pub on: bool,
     #[knuffel(child, unwrap(argument))]
-    pub style: Option<LevelMeterStyle>,
+    pub blot_size: Option<FloatOrInt<1, 256>>,
     #[knuffel(child, unwrap(argument))]
-    pub width: Option<FloatOrInt<0, 65535>>,
+    pub reach: Option<FloatOrInt<0, 4096>>,
     #[knuffel(child, unwrap(argument))]
-    pub glow_width: Option<FloatOrInt<0, 256>>,
-    #[knuffel(child, unwrap(argument))]
-    pub splatter_distance: Option<FloatOrInt<0, 256>>,
+    pub max_fps: Option<u8>,
     #[knuffel(child)]
     pub low_color: Option<Color>,
     #[knuffel(child)]
     pub high_color: Option<Color>,
     #[knuffel(child)]
     pub peak_color: Option<Color>,
+
+    // Options of the former meters along the outline: accepted so that older configs load.
+    #[knuffel(child, unwrap(argument))]
+    pub style: Option<String>,
+    #[knuffel(child, unwrap(argument))]
+    pub width: Option<FloatOrInt<0, 65535>>,
+    #[knuffel(child, unwrap(argument))]
+    pub glow_width: Option<FloatOrInt<0, 256>>,
+    #[knuffel(child, unwrap(argument))]
+    pub splatter_distance: Option<FloatOrInt<0, 256>>,
 }
 
 #[derive(knuffel::DecodeScalar, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1528,9 +1525,10 @@ mod tests {
             r##"
             layout {
                 level-meter {
-                    style "arc"
-                    width 6
-                    glow-width 20
+                    style "glow"
+                    splatter-distance 40
+                    reach 300
+                    max-fps 20
                     peak-color "#ff0000"
                 }
             }
@@ -1540,13 +1538,9 @@ mod tests {
 
         let meter = config.layout.level_meter;
         assert!(!meter.off);
-        assert_eq!(meter.style, LevelMeterStyle::Arc);
-        assert_eq!(meter.width, 6.);
-        assert_eq!(meter.glow_width, 20.);
-        assert_eq!(
-            meter.splatter_distance,
-            LevelMeter::default().splatter_distance
-        );
+        assert_eq!(meter.reach, 300.);
+        assert_eq!(meter.max_fps, 20);
+        assert_eq!(meter.blot_size, LevelMeter::default().blot_size);
         assert_eq!(meter.peak_color, Color::from_rgba8_unpremul(255, 0, 0, 255));
         assert_eq!(meter.low_color, LevelMeter::default().low_color);
 

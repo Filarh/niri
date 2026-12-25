@@ -28,6 +28,8 @@ uniform vec2 geo_size;
 uniform vec4 corner_radius;
 uniform mat3 input_to_geo;
 
+float niri_noise(vec2 p);
+
 #if defined(NIRI_MASK)
 // Mask by the alpha of another texture, e.g. the surface that a background effect is under.
 uniform sampler2D niri_mask;
@@ -40,8 +42,6 @@ uniform float mask_threshold;
 uniform sampler2D niri_content;
 uniform mat3 geo_to_content;
 uniform float header_height;
-
-float niri_edge_noise(vec2 p);
 
 vec4 blend_header(vec4 color, vec2 coords_geo) {
     vec2 pos = coords_geo * geo_size;
@@ -56,8 +56,8 @@ vec4 blend_header(vec4 color, vec2 coords_geo) {
     float apart = smoothstep(0.25, 0.8, distance(plain.rgb, content.rgb));
 
     // Strokes of the two reach into each other.
-    float bristle = niri_edge_noise(vec2(pos.x / 46.0, pos.y * 0.7));
-    float sway = niri_edge_noise(vec2(pos.x / 90.0, 5.0));
+    float bristle = niri_noise(vec2(pos.x / 46.0, pos.y * 0.7));
+    float sway = niri_noise(vec2(pos.x / 90.0, 5.0));
     float t = pos.y / header_height + (bristle - 0.5) * mix(0.20, 0.07, apart) + (sway - 0.5) * 0.16;
     // Only the content is left where they meet.
     float ratio = max(smoothstep(mix(0.12, 0.74, apart), mix(0.92, 1.0, apart), t),
@@ -74,29 +74,12 @@ vec4 blend_header(vec4 color, vec2 coords_geo) {
 // painted along brush strokes rather than uniformly fading in.
 uniform float niri_reveal;
 
-float niri_reveal_hash(vec2 p) {
-    p = fract(p * vec2(0.1031, 0.1030));
-    p += dot(p, p.yx + 33.33);
-    return fract((p.x + p.y) * p.x);
-}
-
-float niri_reveal_noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = niri_reveal_hash(i);
-    float b = niri_reveal_hash(i + vec2(1.0, 0.0));
-    float c = niri_reveal_hash(i + vec2(0.0, 1.0));
-    float d = niri_reveal_hash(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
 float niri_stroke_reveal(float reveal) {
     // Slanted, elongated strokes in screen space.
     vec2 p = gl_FragCoord.xy;
     vec2 q = vec2(p.x * 0.866 + p.y * 0.5, p.y * 0.866 - p.x * 0.5);
-    float n = niri_reveal_noise(vec2(q.x / 40.0, q.y / 6.0)) * 0.7
-        + niri_reveal_noise(q / 9.0) * 0.3;
+    float n = niri_noise(vec2(q.x / 40.0, q.y / 6.0)) * 0.7
+        + niri_noise(q / 9.0) * 0.3;
     return clamp((reveal * 1.25 - n) / 0.25, 0.0, 1.0);
 }
 #endif

@@ -2297,27 +2297,25 @@ impl State {
                 }
                 self.niri.queue_redraw_all();
             }
-            Action::SetWindowBorderLevel {
-                id,
-                level,
-                peak,
-                profile,
-                drops,
-            } => {
+            Action::SetWindowBorderLevel { id, level, profile } => {
                 let id = id.or_else(|| self.niri.layout.focus().map(|mapped| mapped.id().get()));
                 if let Some(id) = id {
-                    let peak = peak.unwrap_or(0.) as f32;
                     let profile: Vec<f32> = profile.iter().map(|v| *v as f32).collect();
-                    let mut redraw_output = None;
-                    self.niri.layout.with_windows_mut(|mapped, output| {
-                        if mapped.id().get() == id
-                            && mapped.set_border_level(level as f32, peak, &profile, &drops)
-                        {
-                            redraw_output = output.cloned();
+                    let mut changed = false;
+                    self.niri.layout.with_windows_mut(|mapped, _| {
+                        if mapped.id().get() == id {
+                            changed = mapped.set_border_level(level as f32, &profile);
                         }
                     });
-                    if let Some(output) = redraw_output {
-                        self.niri.queue_redraw(&output);
+                    if changed {
+                        let output = self
+                            .niri
+                            .layout
+                            .output_showing(|mapped| mapped.id().get() == id)
+                            .cloned();
+                        if let Some(output) = output {
+                            self.niri.queue_redraw(&output);
+                        }
                     }
                 }
             }

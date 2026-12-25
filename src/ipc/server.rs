@@ -482,45 +482,16 @@ fn validate_action(action: &Action) -> Result<(), String> {
         }
     }
 
-    if let Action::SetWindowBorderLevel {
-        level,
-        peak,
-        profile,
-        drops,
-        ..
-    } = action
-    {
+    if let Action::SetWindowBorderLevel { level, profile, .. } = action {
         let unit = 0. ..=1.;
         if !unit.contains(level) {
             return Err(format!("level must be between 0 and 1: {level}"));
-        }
-        if let Some(peak) = peak {
-            if !unit.contains(peak) {
-                return Err(format!("peak must be between 0 and 1: {peak}"));
-            }
         }
         if profile.len() > 64 {
             return Err(String::from("profile can have at most 64 values"));
         }
         if let Some(value) = profile.iter().find(|v| !unit.contains(*v)) {
             return Err(format!("profile values must be between 0 and 1: {value}"));
-        }
-        if drops.len() > 16 {
-            return Err(String::from("there can be at most 16 drops"));
-        }
-        for drop in drops {
-            let valid = unit.contains(&drop.position)
-                && unit.contains(&drop.base)
-                && unit.contains(&drop.neck)
-                && (0. ..=256.).contains(&drop.distance)
-                && (0. ..=16.).contains(&drop.size)
-                && unit.contains(&drop.alpha);
-            if !valid {
-                return Err(format!(
-                    "drop position, base, neck and alpha must be between 0 and 1, distance \
-                     between 0 and 256, and size between 0 and 16: {drop:?}"
-                ));
-            }
         }
     }
 

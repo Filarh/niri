@@ -91,14 +91,8 @@ pub struct Mapped {
     /// Level in [0, 1] set through IPC, shown on the border and focus ring.
     border_level: f32,
 
-    /// Peak-hold level in [0, 1] set through IPC, shown by the level meter.
-    border_level_peak: f32,
-
     /// Glow width profile along the outline set through IPC, shown by the level meter.
     border_level_profile: Vec<f32>,
-
-    /// Ink drops set through IPC, shown by the level meter.
-    border_level_drops: Vec<niri_ipc::BorderDrop>,
 
     /// Whether this window has the keyboard focus.
     is_focused: bool,
@@ -302,9 +296,7 @@ impl Mapped {
             offscreen_data: RefCell::new(None),
             is_urgent: false,
             border_level: 0.,
-            border_level_peak: 0.,
             border_level_profile: Vec::new(),
-            border_level_drops: Vec::new(),
             is_focused: false,
             is_active_in_column: true,
             is_floating: false,
@@ -635,25 +627,12 @@ impl Mapped {
 
     /// Sets the border level and what the level meter shows of it, returns whether anything
     /// changed.
-    pub fn set_border_level(
-        &mut self,
-        level: f32,
-        peak: f32,
-        profile: &[f32],
-        drops: &[niri_ipc::BorderDrop],
-    ) -> bool {
+    pub fn set_border_level(&mut self, level: f32, profile: &[f32]) -> bool {
         let level = level.clamp(0., 1.);
-        let peak = peak.clamp(0., 1.);
-        let changed = self.border_level != level
-            || self.border_level_peak != peak
-            || self.border_level_profile != profile
-            || self.border_level_drops != drops;
+        let changed = self.border_level != level || self.border_level_profile != profile;
         self.border_level = level;
-        self.border_level_peak = peak;
         self.border_level_profile.clear();
         self.border_level_profile.extend_from_slice(profile);
-        self.border_level_drops.clear();
-        self.border_level_drops.extend_from_slice(drops);
         changed
     }
 }
@@ -1042,16 +1021,8 @@ impl LayoutElement for Mapped {
         self.border_level
     }
 
-    fn border_level_peak(&self) -> f32 {
-        self.border_level_peak
-    }
-
     fn border_level_profile(&self) -> &[f32] {
         &self.border_level_profile
-    }
-
-    fn border_level_drops(&self) -> &[niri_ipc::BorderDrop] {
-        &self.border_level_drops
     }
 
     fn set_activated(&mut self, active: bool) {

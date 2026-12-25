@@ -20,7 +20,7 @@ use crate::render_helpers::effect_buffer::EffectFilter;
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
 use crate::render_helpers::oil::{OilOptions, OilThrottle, OilThrottleFrame};
 use crate::render_helpers::xray::{XrayElement, XrayPos};
-use crate::render_helpers::{oil, RenderCtx};
+use crate::render_helpers::{oil, pace, RenderCtx};
 use crate::utils::region::TransformedRegion;
 use crate::utils::surface_geo;
 
@@ -321,7 +321,7 @@ impl BackgroundEffect {
                     // Smoothstep, so that the strokes spread over the whole duration.
                     reveal = t * t * (3. - 2. * t);
                     // Keep frames coming until fully painted in.
-                    oil::request_catch_up(now + Duration::from_millis(16));
+                    pace::request_frame(now + Duration::from_millis(16));
                 }
             }
         }
@@ -442,7 +442,7 @@ impl BackgroundEffect {
                     match next_recompute {
                         None => self.nonxray.damage(),
                         // Make sure that a frame happens once we can catch up.
-                        Some(next) => oil::request_catch_up(next),
+                        Some(next) => pace::request_frame(next),
                     }
                 }
                 OilThrottleFrame {

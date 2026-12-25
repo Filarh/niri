@@ -16,18 +16,10 @@ varying vec2 v_coords;
 varying float v_keep;
 
 // Which words are worth sketching: some patches of the painting, mostly around its center.
-float hash(vec2 p) {
-    p = fract(p * vec2(0.1031, 0.1030));
-    p += dot(p, p.yx + 33.33);
-    return fract((p.x + p.y) * p.x);
-}
+float niri_noise(vec2 p);
 
 float keep(vec2 p) {
-    vec2 q = p / vec2(150.0, 58.0);
-    vec2 i = floor(q), f = fract(q);
-    f = f * f * (3.0 - 2.0 * f);
-    float n = mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-                  mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y);
+    float n = niri_noise(p / vec2(150.0, 58.0));
     vec2 c = p / size * 2.0 - 1.0;
     float center = 1.0 - smoothstep(0.15, 1.1, dot(c, c));
     return smoothstep(0.38, 0.85, n * 0.75 + center * 0.35);

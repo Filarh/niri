@@ -36,11 +36,7 @@ varying vec2 v_brush;
 varying vec4 v_color;
 varying vec2 v_tangent;
 
-float hash(vec2 p) {
-    p = fract(p * vec2(0.1031, 0.1030));
-    p += dot(p, p.yx + 33.33);
-    return fract((p.x + p.y) * p.x);
-}
+float niri_hash(vec2 p);
 
 vec2 flow(vec2 p, vec2 prev) {
     vec3 tf = texture2DLod(tfm, p / size, 0.0).xyz;
@@ -53,8 +49,8 @@ vec2 flow(vec2 p, vec2 prev) {
 void main() {
     float cell = mod((vert.x + first) * stride, grid.x * grid.y);
     vec2 id = vec2(mod(cell, grid.x), floor(cell / grid.x));
-    vec2 rnd = vec2(hash(id + seed), hash(id.yx + seed + 71.0));
-    float rnd2 = hash(id + seed + 137.0);
+    vec2 rnd = vec2(niri_hash(id + seed), niri_hash(id.yx + seed + 71.0));
+    float rnd2 = niri_hash(id + seed + 137.0);
 
     vec2 center = (id + 0.5 + (rnd - 0.5) * 0.9) / grid * size;
     vec2 uv = center / size;

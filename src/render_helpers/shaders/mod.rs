@@ -9,12 +9,15 @@ use smithay::backend::renderer::gles::{
 use super::renderer::NiriRenderer;
 use super::shader_element::ShaderProgram;
 use crate::render_helpers::blur::BlurProgram;
+use crate::render_helpers::ink::BlotProgram;
 use crate::render_helpers::light;
 use crate::render_helpers::oil::OilProgram;
 
 pub struct Shaders {
     pub border: Option<ShaderProgram>,
-    pub level_meter: Option<ShaderProgram>,
+    pub ink: Option<ShaderProgram>,
+    /// Sums up the blots that `ink` shows.
+    pub ink_blot: Option<BlotProgram>,
     pub shadow: Option<ShaderProgram>,
     pub clipped_surface: Option<GlesTexProgram>,
     /// `clipped_surface` with text painted with a brush.
@@ -39,14 +42,14 @@ pub struct Shaders {
 #[derive(Debug, Clone, Copy)]
 pub enum ProgramType {
     Border,
-    LevelMeter,
+    Ink,
     Shadow,
     Resize,
     Close,
     Open,
 }
 
-/// Adds the uniforms of `light.frag`.
+/// Adds the uniforms of `relief.frag`.
 fn with_light(names: &[UniformName<'static>]) -> Vec<UniformName<'static>> {
     names
         .iter()
@@ -63,8 +66,9 @@ impl Shaders {
             renderer,
             concat!(
                 include_str!("border.frag"),
+                include_str!("noise.frag"),
                 include_str!("rounding_alpha.frag"),
-                include_str!("light.frag")
+                include_str!("relief.frag")
             ),
             &with_light(&[
                 UniformName::new("colorspace", UniformType::_1f),
@@ -86,62 +90,36 @@ impl Shaders {
         })
         .ok();
 
-        let level_meter = ShaderProgram::compile(
+        let ink = ShaderProgram::compile(
             renderer,
             concat!(
-                include_str!("level_meter.frag"),
-                include_str!("rounding_alpha.frag")
+                include_str!("ink.frag"),
+                include_str!("noise.frag"),
+                include_str!("relief.frag")
             ),
-            &[
-                UniformName::new("input_to_geo", UniformType::Matrix3x3),
-                UniformName::new("win_size", UniformType::_2f),
-                UniformName::new("win_radius", UniformType::_4f),
-                UniformName::new("style", UniformType::_1f),
-                UniformName::new("width", UniformType::_1f),
-                UniformName::new("glow_width", UniformType::_1f),
-                UniformName::new("level", UniformType::_1f),
-                UniformName::new("peak", UniformType::_1f),
-                UniformName::new("color_low", UniformType::_4f),
-                UniformName::new("color_high", UniformType::_4f),
-                UniformName::new("color_peak", UniformType::_4f),
-                UniformName::new("profile0", UniformType::_4f),
-                UniformName::new("profile1", UniformType::_4f),
-                UniformName::new("profile2", UniformType::_4f),
-                UniformName::new("profile3", UniformType::_4f),
-                UniformName::new("profile4", UniformType::_4f),
-                UniformName::new("profile5", UniformType::_4f),
-                UniformName::new("drop0a", UniformType::_4f),
-                UniformName::new("drop0b", UniformType::_4f),
-                UniformName::new("drop1a", UniformType::_4f),
-                UniformName::new("drop1b", UniformType::_4f),
-                UniformName::new("drop2a", UniformType::_4f),
-                UniformName::new("drop2b", UniformType::_4f),
-                UniformName::new("drop3a", UniformType::_4f),
-                UniformName::new("drop3b", UniformType::_4f),
-                UniformName::new("drop4a", UniformType::_4f),
-                UniformName::new("drop4b", UniformType::_4f),
-                UniformName::new("drop5a", UniformType::_4f),
-                UniformName::new("drop5b", UniformType::_4f),
-                UniformName::new("drop6a", UniformType::_4f),
-                UniformName::new("drop6b", UniformType::_4f),
-                UniformName::new("drop7a", UniformType::_4f),
-                UniformName::new("drop7b", UniformType::_4f),
-                UniformName::new("drop8a", UniformType::_4f),
-                UniformName::new("drop8b", UniformType::_4f),
-                UniformName::new("drop9a", UniformType::_4f),
-                UniformName::new("drop9b", UniformType::_4f),
-            ],
-            &[],
+            &with_light(&[
+                UniformName::new("input_to_canvas", UniformType::Matrix3x3),
+                UniformName::new("canvas_size", UniformType::_2f),
+                UniformName::new("thin", UniformType::_1f),
+            ]),
+            &["ink"],
         )
         .map_err(|err| {
-            warn!("error compiling level meter shader: {err:?}");
+            warn!("error compiling ink shader: {err:?}");
         })
         .ok();
+
+        let ink_blot = BlotProgram::compile(renderer)
+            .map_err(|err| {
+                warn!("error compiling ink blot shader: {err:?}");
+            })
+            .ok();
 
         let shadow = ShaderProgram::compile(
             renderer,
             concat!(
                 include_str!("shadow.frag"),
+                include_str!("noise.frag"),
                 include_str!("rounding_alpha.frag")
             ),
             &[
@@ -165,8 +143,9 @@ impl Shaders {
             .compile_custom_texture_shader(
                 concat!(
                     include_str!("clipped_surface.frag"),
+                    include_str!("noise.frag"),
                     include_str!("rounding_alpha.frag"),
-                    include_str!("light.frag"),
+                    include_str!("relief.frag"),
                     "\nvec4 postprocess(vec4 color) { return color; }",
                 ),
                 &with_light(&[
@@ -186,8 +165,9 @@ impl Shaders {
                 [
                     include_str!("clipped_surface.frag")
                         .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_OIL_TEXT"),
+                    include_str!("noise.frag").to_owned(),
                     include_str!("rounding_alpha.frag").to_owned(),
-                    include_str!("light.frag").to_owned(),
+                    include_str!("relief.frag").to_owned(),
                     include_str!("oil_text.frag").to_owned(),
                     "\nvec4 postprocess(vec4 color) { return color; }".to_owned(),
                 ]
@@ -211,8 +191,9 @@ impl Shaders {
                 [
                     include_str!("clipped_surface.frag")
                         .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_HEADER"),
+                    include_str!("noise.frag").to_owned(),
                     include_str!("rounding_alpha.frag").to_owned(),
-                    include_str!("light.frag").to_owned(),
+                    include_str!("relief.frag").to_owned(),
                     "\nvec4 postprocess(vec4 color) { return color; }".to_owned(),
                 ]
                 .concat(),
@@ -235,8 +216,9 @@ impl Shaders {
             .compile_custom_texture_shader(
                 concat!(
                     include_str!("clipped_surface.frag"),
+                    include_str!("noise.frag"),
                     include_str!("rounding_alpha.frag"),
-                    include_str!("light.frag"),
+                    include_str!("relief.frag"),
                     include_str!("postprocess.frag"),
                 ),
                 &with_light(&[
@@ -262,8 +244,9 @@ impl Shaders {
                         "//_DEFINES_",
                         "//_DEFINES_\n#define NIRI_MASK\n#define NIRI_REVEAL",
                     ),
+                    include_str!("noise.frag").to_owned(),
                     include_str!("rounding_alpha.frag").to_owned(),
-                    include_str!("light.frag").to_owned(),
+                    include_str!("relief.frag").to_owned(),
                     include_str!("postprocess.frag").to_owned(),
                 ]
                 .concat(),
@@ -292,8 +275,9 @@ impl Shaders {
                 [
                     include_str!("clipped_surface.frag")
                         .replace("//_DEFINES_", "//_DEFINES_\n#define NIRI_REVEAL"),
+                    include_str!("noise.frag").to_owned(),
                     include_str!("rounding_alpha.frag").to_owned(),
-                    include_str!("light.frag").to_owned(),
+                    include_str!("relief.frag").to_owned(),
                     include_str!("postprocess.frag").to_owned(),
                 ]
                 .concat(),
@@ -344,7 +328,8 @@ impl Shaders {
 
         Self {
             border,
-            level_meter,
+            ink,
+            ink_blot,
             shadow,
             clipped_surface,
             clipped_surface_oil_text,
@@ -399,7 +384,7 @@ impl Shaders {
     pub fn program(&self, program: ProgramType) -> Option<ShaderProgram> {
         match program {
             ProgramType::Border => self.border.clone(),
-            ProgramType::LevelMeter => self.level_meter.clone(),
+            ProgramType::Ink => self.ink.clone(),
             ProgramType::Shadow => self.shadow.clone(),
             ProgramType::Resize => self
                 .custom_resize
@@ -427,6 +412,7 @@ fn compile_resize_program(
     let mut program = include_str!("resize_prelude.frag").to_string();
     program.push_str(src);
     program.push_str(include_str!("resize_epilogue.frag"));
+    program.push_str(include_str!("noise.frag"));
     program.push_str(include_str!("rounding_alpha.frag"));
 
     ShaderProgram::compile(
