@@ -957,13 +957,16 @@ pub enum Action {
         /// Level between 0 and 1.
         level: f64,
 
-        /// Paint along the window outline, as values between 0 and 1 for equal stretches of it,
-        /// starting at the bottom center and going clockwise.
-        ///
-        /// If empty, all of the outline follows the level.
+        /// Notes that sound now. Paint flows out from under the window for as long as they do.
         #[cfg_attr(feature = "clap", arg(skip))]
         #[serde(default)]
-        profile: Vec<f64>,
+        notes: Vec<LevelNote>,
+
+        /// How hard the low, middle and high hits since the last time were, between 0 and 1: every
+        /// one lets out a drop of paint.
+        #[cfg_attr(feature = "clap", arg(skip))]
+        #[serde(default)]
+        hits: Vec<f64>,
     },
     /// Reload the config file.
     ///
@@ -976,6 +979,18 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         path: Option<String>,
     },
+}
+
+/// A note that a window plays.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct LevelNote {
+    /// Stays the same for as long as the note holds on.
+    pub id: u32,
+    /// Pitch in semitones as in MIDI, 69 for the A at 440 Hz. It can bend.
+    pub pitch: f64,
+    /// Between 0 and 1.
+    pub strength: f64,
 }
 
 /// Change in window or column size.

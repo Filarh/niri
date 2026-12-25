@@ -41,7 +41,7 @@ use niri_config::utils::MergeWith as _;
 use niri_config::{
     Config, CornerRadius, LayoutPart, PresetSize, Workspace as WorkspaceConfig, WorkspaceReference,
 };
-use niri_ipc::{ColumnDisplay, PositionChange, SizeChange, WindowLayout};
+use niri_ipc::{ColumnDisplay, LevelNote, PositionChange, SizeChange, WindowLayout};
 use scrolling::{Column, ColumnWidth};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::utils::RescaleRenderElement;
@@ -52,6 +52,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size, Transform};
 use tile::{Tile, TileRenderElement};
 use workspace::{WorkspaceAddWindowTarget, WorkspaceId};
 
+use self::ink::{Hit, HITS};
 pub use self::monitor::MonitorRenderElement;
 use self::monitor::{Monitor, WorkspaceSwitch};
 use self::workspace::{OutputId, Workspace};
@@ -269,14 +270,19 @@ pub trait LayoutElement {
         vec![Rectangle::from_size(self.size().to_f64())]
     }
 
-    /// Changes every time that the level or its profile are set, even to the same values.
+    /// Changes every time that the level and what sounds are set, even to the same values.
     fn border_level_serial(&self) -> u32 {
         0
     }
 
-    /// Level of equal stretches of the outline, in [0, 1], shown by the level meter.
-    fn border_level_profile(&self) -> &[f32] {
+    /// Notes that sound now, shown by the level meter.
+    fn border_level_notes(&self) -> &[LevelNote] {
         &[]
+    }
+
+    /// The same for its hits.
+    fn border_level_hits(&self) -> [Hit; HITS] {
+        Default::default()
     }
 
     fn configure_intent(&self) -> ConfigureIntent;

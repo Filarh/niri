@@ -636,8 +636,8 @@ impl<W: LayoutElement> Tile<W> {
             covers,
             sound: Sound {
                 serial: self.window.border_level_serial(),
-                level: self.window.border_level(),
-                profile: self.window.border_level_profile(),
+                notes: self.window.border_level_notes(),
+                hits: self.window.border_level_hits(),
             },
         }
     }

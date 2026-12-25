@@ -1,11 +1,11 @@
-//! Draws wet paint: blots are first summed up into a texture with the pigment and the thickness of
-//! the paint, where they flow together, and `ink.frag` turns that into paint with a relief that
-//! settles into the relief of the picture below.
+//! Draws wet paint: the pigment and the thickness of its cells are first smoothed out into a bigger
+//! texture, and `ink.frag` turns that into paint with a relief that settles into the relief of the
+//! picture below.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use anyhow::Context as _;
+use anyhow::{ensure, Context as _};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::{
@@ -18,7 +18,7 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size};
 
 use super::canvas_relief::Relief;
-use super::gl_pass::{draw_triangles, set_target, with_framebuffer};
+use super::gl_pass::{bind_texture, draw_triangles, set_target, with_framebuffer};
 use super::renderer::AsGlesFrame as _;
 use super::shader_element::ShaderRenderElement;
 use super::shaders::{ProgramType, Shaders};
@@ -27,97 +27,62 @@ use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 /// How much smaller than the canvas the texture is.
 const DOWNSAMPLE: f64 = 2.;
 
-/// Numbers per vertex of a blot.
-const VERTEX: usize = 10;
-
-/// A blot of paint to draw, in logical coordinates.
-#[derive(Debug, Clone, Copy)]
-pub struct Stamp {
-    pub center: Point<f64, Logical>,
-    /// Unit vector that it's stretched along.
-    pub axis: Point<f64, Logical>,
-    pub radius: f64,
-    pub stretch: f64,
-    /// How far it can reach out, relative to the radius.
-    pub reach: f64,
-    pub thickness: f32,
-    /// Place in the colors of the [`Look`]: from low to high, and from calm to the deepest.
-    pub pigment: [f32; 2],
-    /// From 1 to 0 for dry.
-    pub wetness: f32,
-    pub seed: f32,
-    /// How uneven the shape is, from 0 for round to 1.
-    pub uneven: f32,
+/// Wet paint, as cells of a grid on the canvas.
+#[derive(Debug, Default)]
+pub struct Paint {
+    /// Where paint can show, few big rectangles.
+    pub parts: Vec<Rectangle<f64, Logical>>,
+    /// The same, closely around the paint; these don't overlap.
+    pub strips: Vec<Rectangle<f64, Logical>>,
+    /// Everywhere that there's paint, also where it doesn't show.
+    pub areas: Vec<Rectangle<f64, Logical>>,
+    /// Number of cells.
+    pub grid: Size<i32, Buffer>,
+    /// Size of a cell, in logical pixels.
+    pub cell: f64,
+    /// Place in the colors of the [`Look`], from low to high and from calm to the deepest,
+    /// and how wet it is, all times the thickness; and the thickness. Row by row.
+    pub texels: Vec<[f32; 4]>,
 }
 
-impl Stamp {
-    /// Two triangles: position on the canvas, position in the blot, pigment and wetness, thickness,
-    /// seed, unevenness.
-    fn vertices(&self) -> [[f32; VERTEX]; 6] {
-        let across = Point::<f64, Logical>::from((-self.axis.y, self.axis.x));
-        [
-            (-1., -1.),
-            (1., -1.),
-            (1., 1.),
-            (-1., -1.),
-            (1., 1.),
-            (-1., 1.),
-        ]
-        .map(|(x, y)| {
-            let (x, y) = (x * self.reach, y * self.reach);
-            let pos = self.center
-                + self.axis.upscale(x * self.radius * self.stretch)
-                + across.upscale(y * self.radius);
-            let [pitch, heat] = self.pigment;
-            [
-                pos.x as f32,
-                pos.y as f32,
-                x as f32,
-                y as f32,
-                pitch,
-                heat,
-                self.wetness,
-                self.thickness,
-                self.seed,
-                self.uneven,
-            ]
-        })
-    }
-}
-
-/// Program that sums up the blots.
+/// Program that smooths out the cells.
 #[derive(Debug, Clone)]
-pub struct BlotProgram {
+pub struct SmoothProgram {
     program: ffi::types::GLuint,
     uniform_size: ffi::types::GLint,
-    /// Position on the canvas, position in the blot, pigment and wetness, and thickness,
-    /// seed and unevenness.
-    attributes: [(ffi::types::GLint, i32); 4],
+    uniform_grid: ffi::types::GLint,
+    uniform_cell: ffi::types::GLint,
+    uniform_cells: ffi::types::GLint,
+    attrib_pos: ffi::types::GLint,
 }
 
-impl BlotProgram {
+impl SmoothProgram {
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
         renderer.with_context(|gl| unsafe {
             let program = link_program(
                 gl,
-                include_str!("shaders/ink_blot.vert"),
-                concat!(
-                    include_str!("shaders/ink_blot.frag"),
-                    include_str!("shaders/noise.frag")
-                ),
+                include_str!("shaders/ink_smooth.vert"),
+                include_str!("shaders/ink_smooth.frag"),
             )?;
+            let uniform = |name: &std::ffi::CStr| gl.GetUniformLocation(program, name.as_ptr());
             Ok(Self {
                 program,
-                uniform_size: gl.GetUniformLocation(program, c"size".as_ptr()),
-                attributes: [
-                    (gl.GetAttribLocation(program, c"pos".as_ptr()), 2),
-                    (gl.GetAttribLocation(program, c"local".as_ptr()), 2),
-                    (gl.GetAttribLocation(program, c"pigment".as_ptr()), 3),
-                    (gl.GetAttribLocation(program, c"paint".as_ptr()), 3),
-                ],
+                uniform_size: uniform(c"size"),
+                uniform_grid: uniform(c"grid"),
+                uniform_cell: uniform(c"cell"),
+                uniform_cells: uniform(c"cells"),
+                attrib_pos: gl.GetAttribLocation(program, c"pos".as_ptr()),
             })
         })?
     }
+}
+
+/// Textures of one renderer.
+#[derive(Debug, Clone)]
+struct Textures {
+    of: ContextId<GlesTexture>,
+    cells: GlesTexture,
+    smooth: GlesTexture,
 }
 
 /// What of a canvas shows paint, and how it's drawn.
@@ -151,12 +116,10 @@ pub struct InkCanvas {
     size: Size<f64, Logical>,
     look: Look,
     relief: Option<Relief>,
-    parts: Vec<Rectangle<f64, Logical>>,
-    strips: Vec<Rectangle<f64, Logical>>,
-    vertices: Vec<[f32; VERTEX]>,
+    paint: Paint,
     /// Whether what's painted is behind the above.
     outdated: bool,
-    texture: Option<(ContextId<GlesTexture>, GlesTexture)>,
+    textures: Option<Textures>,
     painted: Option<Rc<Painted>>,
     damage: DamageBag<i32, Physical>,
 }
@@ -179,11 +142,9 @@ impl Default for InkCanvas {
             size: Size::default(),
             look: Look::default(),
             relief: None,
-            parts: Vec::new(),
-            strips: Vec::new(),
-            vertices: Vec::new(),
+            paint: Paint::default(),
             outdated: false,
-            texture: None,
+            textures: None,
             painted: None,
             damage: DamageBag::default(),
         }
@@ -195,29 +156,21 @@ impl InkCanvas {
         self.outdated = true;
     }
 
-    /// Takes the next state of the paint. It shows only on `parts` of the canvas, and is drawn in
-    /// `strips` of them, which must not overlap.
+    /// Takes the next state of the paint.
     pub fn update(
         &mut self,
         size: Size<f64, Logical>,
         look: Look,
         relief: Option<&Relief>,
-        parts: impl Iterator<Item = Rectangle<f64, Logical>>,
-        strips: impl Iterator<Item = Rectangle<f64, Logical>>,
-        stamps: impl Iterator<Item = Stamp>,
+        paint: Paint,
     ) {
         if self.size != size {
             self.size = size;
-            self.texture = None;
+            self.textures = None;
         }
         self.look = look;
         self.relief = relief.cloned();
-        self.parts.clear();
-        self.parts.extend(parts);
-        self.strips.clear();
-        self.strips.extend(strips);
-        self.vertices.clear();
-        self.vertices.extend(stamps.flat_map(|s| s.vertices()));
+        self.paint = paint;
         self.outdated = true;
     }
 
@@ -228,9 +181,9 @@ impl InkCanvas {
         scale: f64,
     ) -> InkRenderElement {
         let other_renderer = self
-            .texture
+            .textures
             .as_ref()
-            .is_some_and(|(context, _)| *context != renderer.context_id());
+            .is_some_and(|textures| textures.of != renderer.context_id());
         if std::mem::take(&mut self.outdated) || other_renderer {
             let before = self.painted.take();
             self.painted = self.paint(renderer, scale).unwrap_or_else(|err| {
@@ -260,28 +213,29 @@ impl InkCanvas {
     ) -> anyhow::Result<Option<Rc<Painted>>> {
         let _span = tracy_client::span!("InkCanvas::paint");
 
-        if self.parts.is_empty() {
+        if self.paint.parts.is_empty() {
             // Dry paint keeps no video memory.
-            self.texture = None;
+            self.textures = None;
             self.relief = None;
             return Ok(None);
         }
-        let Some(program) = Shaders::get(renderer).ink_blot.clone() else {
+        let Some(program) = Shaders::get(renderer).ink_smooth.clone() else {
             return Ok(None);
         };
         let context = renderer.context_id();
-        let texture = match self.texture.take() {
-            Some((of, texture)) if of == context => texture,
-            _ => create_texture(renderer, self.size)?,
+        let textures = match self.textures.take() {
+            Some(textures) if textures.of == context => textures,
+            _ => Textures::create(renderer, self.size, self.paint.grid)?,
         };
-        sum_up(renderer, &program, &texture, self.size, &self.vertices)
-            .context("error summing up blots")?;
+        smooth_out(renderer, &program, &textures, self.size, &self.paint)
+            .context("error smoothing out the paint")?;
 
+        let texture = &textures.smooth;
         let canvas_size = [self.size.w as f32, self.size.h as f32];
         let [low, high, peak, deep] = self.look.colors;
         // Without a relief any texture does, since it isn't looked at.
         let relief = self.relief.as_ref();
-        let relief_texture = relief.map_or(&texture, |relief| &relief.texture).clone();
+        let relief_texture = relief.map_or(texture, |relief| &relief.texture).clone();
         let flag = |on: bool| if on { 1f32 } else { 0. };
         let shader = ShaderRenderElement::new(
             ProgramType::Ink,
@@ -307,11 +261,11 @@ impl InkCanvas {
             ]),
             Kind::Unspecified,
         );
-        self.texture = Some((context, texture));
+        self.textures = Some(textures);
         Ok(Some(Rc::new(Painted {
             shader,
-            parts: self.parts.clone(),
-            strips: self.strips.clone(),
+            parts: self.paint.parts.clone(),
+            strips: self.paint.strips.clone(),
         })))
     }
 }
@@ -405,48 +359,84 @@ impl<'render> RenderElement<TtyRenderer<'render>> for InkRenderElement {
     }
 }
 
-fn create_texture(
-    renderer: &mut GlesRenderer,
-    size: Size<f64, Logical>,
-) -> anyhow::Result<GlesTexture> {
-    let size: Size<i32, Buffer> = Size::from((
-        (size.w / DOWNSAMPLE).ceil().max(1.) as i32,
-        (size.h / DOWNSAMPLE).ceil().max(1.) as i32,
-    ));
-    // Half floats keep the relief of thin paint smooth. Not all hardware can draw to them.
-    renderer
-        .create_buffer(Fourcc::Abgr16161616f, size)
-        .or_else(|_| renderer.create_buffer(Fourcc::Abgr8888, size))
-        .context("error creating ink texture")
+impl Textures {
+    fn create(
+        renderer: &mut GlesRenderer,
+        canvas: Size<f64, Logical>,
+        grid: Size<i32, Buffer>,
+    ) -> anyhow::Result<Self> {
+        let smooth = Size::from((
+            (canvas.w / DOWNSAMPLE).ceil().max(1.) as i32,
+            (canvas.h / DOWNSAMPLE).ceil().max(1.) as i32,
+        ));
+        // Half floats keep the relief of thin paint smooth.
+        let mut create = |size| {
+            renderer
+                .create_buffer(Fourcc::Abgr16161616f, size)
+                .context("error creating ink texture")
+        };
+        let (cells, smooth) = (create(grid)?, create(smooth)?);
+        let of = renderer.context_id();
+        Ok(Self { of, cells, smooth })
+    }
 }
 
-fn sum_up(
+fn smooth_out(
     renderer: &mut GlesRenderer,
-    program: &BlotProgram,
-    texture: &GlesTexture,
+    program: &SmoothProgram,
+    textures: &Textures,
     canvas: Size<f64, Logical>,
-    vertices: &[[f32; VERTEX]],
-) -> Result<(), GlesError> {
+    paint: &Paint,
+) -> anyhow::Result<()> {
     use smithay::backend::renderer::Texture as _;
 
-    renderer.with_profiled_context(gpu_span_location!("ink blots"), |gl| unsafe {
-        with_framebuffer(gl, || {
-            set_target(gl, texture.tex_id(), texture.size());
+    let grid = paint.grid;
+    ensure!(textures.cells.size() == grid && paint.texels.len() == (grid.w * grid.h) as usize);
+    let vertices: Vec<[f32; 2]> = paint
+        .areas
+        .iter()
+        .flat_map(|area| {
+            let (from, to) = (area.loc, area.loc + area.size);
+            let [a, b, c, d] = [
+                (from.x, from.y),
+                (to.x, from.y),
+                (from.x, to.y),
+                (to.x, to.y),
+            ]
+            .map(|(x, y)| [x as f32, y as f32]);
+            [a, b, c, c, b, d]
+        })
+        .collect();
 
+    renderer.with_profiled_context(gpu_span_location!("ink cells"), |gl| unsafe {
+        bind_texture(gl, 0, &textures.cells);
+        gl.PixelStorei(ffi::UNPACK_ROW_LENGTH, 0);
+        gl.TexSubImage2D(
+            ffi::TEXTURE_2D,
+            0,
+            0,
+            0,
+            grid.w,
+            grid.h,
+            ffi::RGBA,
+            ffi::FLOAT,
+            paint.texels.as_ptr().cast(),
+        );
+        with_framebuffer(gl, || {
+            set_target(gl, textures.smooth.tex_id(), textures.smooth.size());
             gl.ClearColor(0., 0., 0., 0.);
             gl.Clear(ffi::COLOR_BUFFER_BIT);
-            gl.Enable(ffi::BLEND);
-            gl.BlendEquation(ffi::FUNC_ADD);
-            gl.BlendFunc(ffi::ONE, ffi::ONE);
 
             gl.UseProgram(program.program);
             gl.Uniform2f(program.uniform_size, canvas.w as f32, canvas.h as f32);
-            draw_triangles(gl, &program.attributes, vertices);
-
-            gl.Disable(ffi::BLEND);
-            gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
-        })
-    })
+            gl.Uniform2f(program.uniform_grid, grid.w as f32, grid.h as f32);
+            gl.Uniform1f(program.uniform_cell, paint.cell as f32);
+            gl.Uniform1i(program.uniform_cells, 0);
+            draw_triangles(gl, &[(program.attrib_pos, 2)], &vertices);
+        });
+        gl.BindTexture(ffi::TEXTURE_2D, 0);
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -488,27 +478,5 @@ mod tests {
         assert_eq!(before.geometry(scale), after.geometry(scale));
         let damage = after.damage_since(scale, Some(before.current_commit()));
         assert_eq!(damage.to_vec(), [part]);
-    }
-
-    #[test]
-    fn a_stamp_reaches_as_far_as_it_says() {
-        let stamp = Stamp {
-            center: Point::from((100., 100.)),
-            axis: Point::from((0., 1.)),
-            radius: 10.,
-            stretch: 2.,
-            reach: 1.5,
-            thickness: 1.,
-            pigment: [1.; 2],
-            wetness: 1.,
-            seed: 0.,
-            uneven: 1.,
-        };
-        let max = |i: usize| {
-            let values = stamp.vertices().map(|v| v[i]);
-            values.into_iter().fold(f32::MIN, f32::max)
-        };
-        assert_eq!((max(0), max(1)), (115., 130.));
-        assert_eq!((max(2), max(3)), (1.5, 1.5));
     }
 }

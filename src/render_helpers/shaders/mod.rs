@@ -11,7 +11,7 @@ use super::renderer::NiriRenderer;
 use super::shader_element::ShaderProgram;
 use crate::render_helpers::blur::BlurProgram;
 use crate::render_helpers::canvas_relief::HeightsProgram;
-use crate::render_helpers::ink::BlotProgram;
+use crate::render_helpers::ink::SmoothProgram;
 use crate::render_helpers::light;
 use crate::render_helpers::oil::OilProgram;
 use crate::render_helpers::sketch::SketchProgram;
@@ -20,7 +20,7 @@ pub struct Shaders {
     pub border: Option<ShaderProgram>,
     pub ink: Option<ShaderProgram>,
     /// Sums up the blots that `ink` shows.
-    pub ink_blot: Option<BlotProgram>,
+    pub ink_smooth: Option<SmoothProgram>,
     /// Reads the relief of the picture that `ink` runs over.
     pub heights: Option<Rc<HeightsProgram>>,
     pub shadow: Option<ShaderProgram>,
@@ -128,9 +128,9 @@ impl Shaders {
         })
         .ok();
 
-        let ink_blot = BlotProgram::compile(renderer)
+        let ink_smooth = SmoothProgram::compile(renderer)
             .map_err(|err| {
-                warn!("error compiling ink blot shader: {err:?}");
+                warn!("error compiling ink smoothing shader: {err:?}");
             })
             .ok();
 
@@ -390,7 +390,7 @@ impl Shaders {
         Self {
             border,
             ink,
-            ink_blot,
+            ink_smooth,
             heights,
             shadow,
             clipped_surface,

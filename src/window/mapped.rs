@@ -2,6 +2,7 @@ use std::cell::{Cell, Ref, RefCell};
 use std::time::Duration;
 
 use niri_config::{Color, Config, CornerRadius, GradientInterpolation, WindowRule};
+use niri_ipc::LevelNote;
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -23,6 +24,7 @@ use wayland_backend::server::Credentials;
 
 use super::{ResolvedWindowRules, WindowRef};
 use crate::handlers::KdeDecorationsModeState;
+use crate::layout::ink::{Hit, HITS};
 use crate::layout::{
     ConfigureIntent, InteractiveResizeData, LayoutElement, LayoutElementRenderElement,
     LayoutElementRenderSnapshot, SizingMode,
@@ -91,8 +93,9 @@ pub struct Mapped {
     /// Level in [0, 1] set through IPC, shown on the border and focus ring.
     border_level: f32,
 
-    /// Levels along the outline set through IPC, shown by the level meter.
-    border_level_profile: Vec<f32>,
+    /// What sounds, set through IPC and shown by the level meter.
+    border_level_notes: Vec<LevelNote>,
+    border_level_hits: [Hit; HITS],
 
     /// Counts how many times the level was set.
     border_level_serial: u32,
@@ -299,7 +302,8 @@ impl Mapped {
             offscreen_data: RefCell::new(None),
             is_urgent: false,
             border_level: 0.,
-            border_level_profile: Vec::new(),
+            border_level_notes: Vec::new(),
+            border_level_hits: Default::default(),
             border_level_serial: 0,
             is_focused: false,
             is_active_in_column: true,
@@ -631,13 +635,20 @@ impl Mapped {
 
     /// Sets the border level and what the level meter shows of it, returns whether anything
     /// changed.
-    pub fn set_border_level(&mut self, level: f32, profile: &[f32]) -> bool {
+    pub fn set_border_level(&mut self, level: f32, notes: &[LevelNote], hits: &[f64]) -> bool {
         let level = level.clamp(0., 1.);
-        let changed = self.border_level != level || self.border_level_profile != profile;
+        let hit = hits.iter().any(|hit| *hit > 0.);
+        let changed = self.border_level != level || self.border_level_notes != notes || hit;
         self.border_level = level;
         self.border_level_serial = self.border_level_serial.wrapping_add(1);
-        self.border_level_profile.clear();
-        self.border_level_profile.extend_from_slice(profile);
+        self.border_level_notes.clear();
+        self.border_level_notes.extend_from_slice(notes);
+        for (hit, strength) in self.border_level_hits.iter_mut().zip(hits) {
+            if *strength > 0. {
+                hit.count = hit.count.wrapping_add(1);
+                hit.strength = *strength;
+            }
+        }
         changed
     }
 }
@@ -1047,8 +1058,12 @@ impl LayoutElement for Mapped {
         self.border_level_serial
     }
 
-    fn border_level_profile(&self) -> &[f32] {
-        &self.border_level_profile
+    fn border_level_notes(&self) -> &[LevelNote] {
+        &self.border_level_notes
+    }
+
+    fn border_level_hits(&self) -> [Hit; HITS] {
+        self.border_level_hits
     }
 
     fn set_activated(&mut self, active: bool) {

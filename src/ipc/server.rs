@@ -482,16 +482,28 @@ fn validate_action(action: &Action) -> Result<(), String> {
         }
     }
 
-    if let Action::SetWindowBorderLevel { level, profile, .. } = action {
+    if let Action::SetWindowBorderLevel {
+        level, notes, hits, ..
+    } = action
+    {
         let unit = 0. ..=1.;
         if !unit.contains(level) {
             return Err(format!("level must be between 0 and 1: {level}"));
         }
-        if profile.len() > 64 {
-            return Err(String::from("profile can have at most 64 values"));
+        if notes.len() > 16 {
+            return Err(String::from("there can be at most 16 notes"));
         }
-        if let Some(value) = profile.iter().find(|v| !unit.contains(*v)) {
-            return Err(format!("profile values must be between 0 and 1: {value}"));
+        if let Some(note) = notes
+            .iter()
+            .find(|n| !unit.contains(&n.strength) || !(0. ..=140.).contains(&n.pitch))
+        {
+            return Err(format!("note out of range: {note:?}"));
+        }
+        if hits.len() > 3 {
+            return Err(String::from("there can be at most 3 hits"));
+        }
+        if let Some(value) = hits.iter().find(|v| !unit.contains(*v)) {
+            return Err(format!("hits must be between 0 and 1: {value}"));
         }
     }
 

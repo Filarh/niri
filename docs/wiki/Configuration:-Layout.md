@@ -553,11 +553,12 @@ For example, [niri-vu](https://github.com/Filarh/niri-vu) sets it to the audio l
 While a window's level is above 0, wet paint comes out from under it and spreads over the canvas behind all windows.
 At level 0 (the default) nothing is drawn, and the paint that's left dries.
 
-The paint follows a *profile* of values along the outline of the window, set through IPC.
-Every beat of a value brings out a blot, hard beats throw droplets far out, and paint keeps seeping out while the value stays high.
-Blots glide, flow together, dry to a thin film and are gone.
-Loud ones run on until they leave the screen, along the brush strokes of the picture on the canvas, if there's one, and leave a tail.
-For example, niri-vu wraps the audio spectrum around the window: the bass at the bottom, in big blots, and the highs at the top, in small ones.
+The paint follows what the window plays, which a tool that listens to it tells through IPC: the *notes* that sound now, and how hard the last *hits* were.
+A note lets paint out for as long as it holds on, where its pitch belongs along the outline, as thick and fast as it's strong at every moment, and to the side as its pitch bends.
+When it goes on for a while the paint whirls there, and once it ends the paint dries.
+A hit is a gush of paint that spreads, and a hard one drains until it's off the screen.
+
+The paint is a film of water: it pushes itself apart, flows together, runs along the brush strokes of the picture on the canvas, if there's one, and parts where they do.
 
 The paint has a relief like everything else that's painted: the [pointer light](./Configuration:-Miscellaneous.md#pointer-light) lights it, and while that's on, the pointer also drags wet paint along.
 
@@ -603,15 +604,7 @@ layout {
 
 The level is not saved anywhere: it starts at 0 for new windows and goes away when the window closes.
 
-The profile can only be set through the JSON IPC, see `SetWindowBorderLevel` in the niri-ipc documentation.
-From the command line you can set the level, which all of the outline follows when no profile is set:
-
-```sh
-niri msg action set-window-border-level --id 12 0.75
-
-# Remove it.
-niri msg action set-window-border-level --id 12 0
-```
+The notes and hits can only be set through the JSON IPC, see `SetWindowBorderLevel` in the niri-ipc documentation.
 
 Set `off` to disable the meter; the focus ring and border then show the level with their [level color](#level-color) instead.
 

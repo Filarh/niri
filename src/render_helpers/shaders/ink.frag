@@ -11,7 +11,7 @@ uniform float niri_scale;
 uniform vec2 niri_size;
 varying vec2 niri_v_coords;
 
-// The paint: see ink_blot.frag.
+// The paint: see ink_smooth.frag.
 uniform sampler2D ink;
 uniform vec2 canvas_size;
 // One texel of it, relative to its size.
@@ -44,16 +44,15 @@ float picture_height(vec2 p) {
     return niri_paint_height(texture2D(relief, uv).rgb);
 }
 
-// How thick the paint is, or was before it dried to a film.
-float ink_height(vec4 paint) {
-    return paint.a * paint.a / max(paint.b, 0.00001);
-}
-
 // Part of the creep that follows the strokes.
 const float ALONG = 0.55;
 
+float paint_at_uv(vec2 uv) {
+    return texture2D(ink, uv).a;
+}
+
 float paint_at(vec2 p) {
-    return texture2D(ink, p / canvas_size).a;
+    return paint_at_uv(p / canvas_size);
 }
 
 void main() {
@@ -101,13 +100,14 @@ void main() {
     vec4 paint = texture2D(ink, uv);
     if (paint.a <= 0.0)
         return;
-    float h = ink_height(paint);
-    float right = ink_height(texture2D(ink, uv + vec2(texel.x, 0.0)));
-    float below = ink_height(texture2D(ink, uv + vec2(0.0, texel.y)));
+    float h = paint.a;
+    float right = paint_at_uv(uv + vec2(texel.x, 0.0));
+    float below = paint_at_uv(uv + vec2(0.0, texel.y));
     vec2 slope = vec2(right - h, below - h);
 
-    float wet = clamp(paint.b / paint.a, 0.0, 1.0);
-    float body = smoothstep(thin, 1.1, h);
+    // The last of it soaks in.
+    float wet = smoothstep(0.0, 0.45, paint.b / paint.a);
+    float body = smoothstep(thin, 0.7, h);
 
     // It settles into the grooves and leaves the ridges first, the more so the thinner it is.
     float level = h - ridge * mix(1.6, 0.3, body) * mix(1.8, 1.0, wet);
@@ -124,7 +124,7 @@ void main() {
     // through as it thins out.
     float rim = (1.0 - smoothstep(0.0, 0.16, level - thin)) * wet;
     float bristle = niri_noise(vec2(p.x * 0.8 + p.y * 0.35, p.y * 0.12 - p.x * 0.05));
-    float alpha = clamp(mix(0.42, 0.96, body) + rim * 0.32 - bristle * 0.12 * (1.0 - body), 0.0, 1.0);
+    float alpha = clamp(mix(0.58, 0.97, body) + rim * 0.32 - bristle * 0.12 * (1.0 - body), 0.0, 1.0);
 
     vec2 pigment = paint.rg / paint.a;
     vec3 rgb = mix(mix(low, high, pigment.x), peak, min(pigment.y / 0.65, 1.0) * 0.8);
