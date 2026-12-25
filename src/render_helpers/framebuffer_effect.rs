@@ -22,6 +22,7 @@ use crate::render_helpers::background_effect::{
     bind_mask, unbind_mask, EffectAppearance, EffectMask, RenderParams,
 };
 use crate::render_helpers::blur::{Blur, BlurOptions};
+use crate::render_helpers::light::{self, parts, InFront, Material};
 use crate::render_helpers::oil::{Oil, OilOptions, OilThrottleFrame};
 use crate::render_helpers::renderer::AsGlesFrame as _;
 use crate::render_helpers::shaders::{mat3_uniform, Shaders};
@@ -55,6 +56,8 @@ pub struct FramebufferEffectElement {
     appearance: Option<EffectAppearance>,
     /// Color (unpremultiplied) that the effect is mixed towards by its alpha.
     tint: [f32; 4],
+    /// Effects that this must not be lit behind.
+    in_front: InFront,
 }
 
 #[derive(Debug)]
@@ -134,6 +137,7 @@ impl FramebufferEffect {
             oil_throttle,
             appearance,
             tint: [0.; 4],
+            in_front: InFront::now(),
         }
     }
 }
@@ -148,8 +152,10 @@ impl FramebufferEffectElement {
     fn compute_uniforms(
         &self,
         crop: Rectangle<f64, Logical>,
-        transform: Transform,
-    ) -> [Uniform<'static>; 8] {
+        frame: &GlesFrame<'_, '_>,
+        lit: bool,
+    ) -> Vec<Uniform<'static>> {
+        let transform = frame.transformation();
         let offset = crop.loc - (self.clip_geo.loc - self.geometry.loc);
         let offset = Vec2::new(offset.x as f32, offset.y as f32);
         let crop_size = Vec2::new(crop.size.w as f32, crop.size.h as f32);
@@ -167,7 +173,7 @@ impl FramebufferEffectElement {
 
         let clip_geo_size = (self.clip_geo.size.w as f32, self.clip_geo.size.h as f32);
 
-        [
+        let mut uniforms = vec![
             Uniform::new("niri_scale", self.scale),
             Uniform::new("geo_size", clip_geo_size),
             Uniform::new("corner_radius", <[f32; 4]>::from(self.corner_radius)),
@@ -176,7 +182,9 @@ impl FramebufferEffectElement {
             Uniform::new("saturation", self.saturation),
             Uniform::new("bg_color", [0f32, 0., 0., 0.]),
             Uniform::new("oil_tint", self.tint),
-        ]
+        ];
+        uniforms.extend(light::uniforms(frame, lit.then_some(Material::Oil)));
+        uniforms
     }
 }
 
@@ -561,6 +569,24 @@ impl FramebufferEffectElement {
         damage: &[Rectangle<i32, Physical>],
         alpha: f32,
     ) -> Result<(), GlesError> {
+        let split = self.in_front.split_damage(clamped_dst, damage);
+        for (lit, damage) in parts(&split, damage) {
+            self.draw_texture_part(frame, texture, crop, clamped_dst, damage, alpha, lit)?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_texture_part(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        texture: &GlesTexture,
+        crop: Rectangle<f64, Logical>,
+        clamped_dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        alpha: f32,
+        lit: bool,
+    ) -> Result<(), GlesError> {
         let reveal = self.appearance.map_or(1., |a| a.reveal);
 
         if let Some(mask) = &self.mask {
@@ -573,21 +599,13 @@ impl FramebufferEffectElement {
                 return Ok(());
             };
 
-            let [a, b, c, d, e, f, g, h] = self.compute_uniforms(crop, frame.transformation());
-            let uniforms = [
-                a,
-                b,
-                c,
-                d,
-                e,
-                f,
-                g,
-                h,
+            let mut uniforms = self.compute_uniforms(crop, frame, lit);
+            uniforms.extend([
                 Uniform::new("niri_mask", 1i32),
                 mat3_uniform("geo_to_mask", mask.geo_to_mask),
                 Uniform::new("mask_threshold", mask.threshold),
                 Uniform::new("niri_reveal", reveal),
-            ];
+            ]);
 
             bind_mask(frame, mask)?;
             let res = frame.render_texture_from_to(
@@ -611,8 +629,8 @@ impl FramebufferEffectElement {
                 .postprocess_clip_and_reveal
                 .clone();
             if let Some(program) = program {
-                let [a, b, c, d, e, f, g, h] = self.compute_uniforms(crop, frame.transformation());
-                let uniforms = [a, b, c, d, e, f, g, h, Uniform::new("niri_reveal", reveal)];
+                let mut uniforms = self.compute_uniforms(crop, frame, lit);
+                uniforms.extend([Uniform::new("niri_reveal", reveal)]);
                 return frame.render_texture_from_to(
                     texture,
                     Rectangle::from_size(texture.size().to_f64()),
@@ -631,7 +649,7 @@ impl FramebufferEffectElement {
         let program = Shaders::get_from_frame(frame).postprocess_and_clip.clone();
         let uniforms = program
             .is_some()
-            .then(|| self.compute_uniforms(crop, frame.transformation()));
+            .then(|| self.compute_uniforms(crop, frame, lit));
         let uniforms = uniforms.as_ref().map_or(&[][..], |x| &x[..]);
 
         frame.render_texture_from_to(

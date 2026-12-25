@@ -245,6 +245,61 @@ impl MergeWith<FullscreenRevealPart> for FullscreenReveal {
     }
 }
 
+/// Light that the pointer casts on the relief of painted surfaces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerLight {
+    pub on: bool,
+    pub radius: f64,
+    pub strength: f64,
+    pub glaze: f64,
+    pub color: Color,
+    pub max_fps: u8,
+}
+
+impl Default for PointerLight {
+    fn default() -> Self {
+        Self {
+            on: false,
+            radius: 160.,
+            strength: 1.,
+            glaze: 0.25,
+            color: Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 0xff),
+            max_fps: 60,
+        }
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+pub struct PointerLightPart {
+    #[knuffel(child)]
+    pub on: bool,
+    #[knuffel(child)]
+    pub off: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub radius: Option<FloatOrInt<1, 1000>>,
+    #[knuffel(child, unwrap(argument))]
+    pub strength: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
+    pub glaze: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child)]
+    pub color: Option<Color>,
+    #[knuffel(child, unwrap(argument))]
+    pub max_fps: Option<u8>,
+}
+
+impl MergeWith<PointerLightPart> for PointerLight {
+    fn merge_with(&mut self, part: &PointerLightPart) {
+        if part.on {
+            self.on = true;
+        }
+        if part.off {
+            self.on = false;
+        }
+        merge!((self, part), radius, strength, glaze);
+        merge_clone!((self, part), color, max_fps);
+    }
+}
+
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq, Eq)]
 pub struct Environment(#[knuffel(children)] pub Vec<EnvironmentVariable>);
 
@@ -289,5 +344,28 @@ impl MergeWith<XwaylandSatellitePart> for XwaylandSatellite {
         }
 
         merge_clone!((self, part), path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pointer_light_off_keeps_the_rest() {
+        let mut light = PointerLight::default();
+        light.merge_with(&PointerLightPart {
+            on: true,
+            radius: Some(FloatOrInt(120.)),
+            ..Default::default()
+        });
+        assert!(light.on);
+        light.merge_with(&PointerLightPart {
+            off: true,
+            ..Default::default()
+        });
+        assert!(!light.on);
+        assert_eq!(light.radius, 120.);
+        assert_eq!(light.color, PointerLight::default().color);
     }
 }

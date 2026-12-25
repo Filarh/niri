@@ -18,6 +18,7 @@ use crate::render_helpers::background_effect::{
     bind_mask, unbind_mask, EffectAppearance, EffectMask, RenderParams,
 };
 use crate::render_helpers::effect_buffer::{EffectBuffer, EffectFilter};
+use crate::render_helpers::light::{self, Material};
 use crate::render_helpers::renderer::AsGlesFrame as _;
 use crate::render_helpers::shaders::{mat3_uniform, Shaders};
 use crate::render_helpers::{RenderCtx, RenderTarget};
@@ -276,8 +277,8 @@ impl Xray {
 }
 
 impl XrayElement {
-    fn compute_uniforms(&self) -> [Uniform<'static>; 8] {
-        [
+    fn compute_uniforms(&self, frame: &GlesFrame<'_, '_>) -> Vec<Uniform<'static>> {
+        let mut uniforms = vec![
             Uniform::new("niri_scale", self.scale),
             Uniform::new("geo_size", <[f32; 2]>::from(self.clip_geo_size)),
             Uniform::new("corner_radius", <[f32; 4]>::from(self.corner_radius)),
@@ -286,7 +287,9 @@ impl XrayElement {
             Uniform::new("saturation", self.saturation),
             Uniform::new("bg_color", self.bg_color.components()),
             Uniform::new("oil_tint", [0f32, 0., 0., 0.]),
-        ]
+        ];
+        uniforms.extend(light::uniforms(frame, Some(Material::Oil)));
+        uniforms
     }
 }
 
@@ -364,21 +367,13 @@ impl RenderElement<GlesRenderer> for XrayElement {
                 return Ok(());
             };
 
-            let [a, b, c, d, e, f, g, h] = self.compute_uniforms();
-            let uniforms = [
-                a,
-                b,
-                c,
-                d,
-                e,
-                f,
-                g,
-                h,
+            let mut uniforms = self.compute_uniforms(frame);
+            uniforms.extend([
                 Uniform::new("niri_mask", 1i32),
                 mat3_uniform("geo_to_mask", mask.geo_to_mask),
                 Uniform::new("mask_threshold", mask.threshold),
                 Uniform::new("niri_reveal", self.appearance.map_or(1., |a| a.reveal)),
-            ];
+            ]);
 
             bind_mask(frame, mask)?;
             let res = frame.render_texture_from_to(
@@ -398,18 +393,8 @@ impl RenderElement<GlesRenderer> for XrayElement {
         }
 
         if let (Some(appearance), Some(program)) = (self.appearance, &self.program) {
-            let [a, b, c, d, e, f, g, h] = self.compute_uniforms();
-            let uniforms = [
-                a,
-                b,
-                c,
-                d,
-                e,
-                f,
-                g,
-                h,
-                Uniform::new("niri_reveal", appearance.reveal),
-            ];
+            let mut uniforms = self.compute_uniforms(frame);
+            uniforms.extend([Uniform::new("niri_reveal", appearance.reveal)]);
             return frame.render_texture_from_to(
                 &texture,
                 src,
@@ -424,7 +409,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
             );
         }
 
-        let uniforms = self.program.is_some().then(|| self.compute_uniforms());
+        let uniforms = self.program.is_some().then(|| self.compute_uniforms(frame));
         let uniforms = uniforms.as_ref().map_or(&[][..], |x| &x[..]);
 
         frame.render_texture_from_to(

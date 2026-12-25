@@ -2,6 +2,8 @@
 
 //_DEFINES_
 
+#extension GL_OES_standard_derivatives : enable
+
 #if defined(EXTERNAL)
 #extension GL_OES_EGL_image_external : require
 #endif
@@ -100,13 +102,22 @@ float niri_stroke_reveal(float reveal) {
 #endif
 
 float niri_rounding_alpha(vec2 coords, vec2 size, vec4 corner_radius);
+float niri_light_falloff();
+vec4 niri_light_paint(vec4 color, vec2 slope, float falloff);
 vec4 postprocess(vec4 color);
+
+float niri_height(vec2 coords) {
+    return dot(texture2D(tex, coords).rgb, vec3(0.299, 0.587, 0.114));
+}
 #if defined(NIRI_OIL_TEXT)
 vec4 oil_paint_text(vec2 coords);
 #endif
 
 void main() {
     vec3 coords_geo = input_to_geo * vec3(v_coords, 1.0);
+    // One pixel of the framebuffer, in texture coordinates.
+    vec2 right = dFdx(v_coords);
+    vec2 down = dFdy(v_coords);
 
     // Sample the texture.
 #if defined(NIRI_OIL_TEXT) && !defined(NO_ALPHA)
@@ -124,13 +135,21 @@ void main() {
     color = blend_header(color, coords_geo.xy);
 #endif
 
-    if (coords_geo.x < 0.0 || 1.0 < coords_geo.x || coords_geo.y < 0.0 || 1.0 < coords_geo.y) {
-        // Clip outside geometry.
-        color = vec4(0.0);
-    } else {
-        // Apply corner rounding inside geometry.
-        color = color * niri_rounding_alpha(coords_geo.xy * geo_size, geo_size, corner_radius);
+    // Clip outside geometry, and apply corner rounding inside it.
+    float inside = 0.0;
+    if (0.0 <= coords_geo.x && coords_geo.x <= 1.0 && 0.0 <= coords_geo.y && coords_geo.y <= 1.0)
+        inside = niri_rounding_alpha(coords_geo.xy * geo_size, geo_size, corner_radius);
+    vec2 edge = vec2(dFdx(inside), dFdy(inside));
+
+    float light = niri_light_falloff();
+    if (light > 0.0) {
+        // Lighter paint is thicker, and all of it gets thinner towards the edges.
+        vec2 slope = vec2(niri_height(v_coords + right) - niri_height(v_coords - right),
+                          niri_height(v_coords + down) - niri_height(v_coords - down));
+        color = niri_light_paint(color, slope * 0.5 + edge * 0.5, light);
     }
+
+    color = color * inside;
 
 #if defined(NIRI_MASK)
     vec3 coords_mask = geo_to_mask * coords_geo;
