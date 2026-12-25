@@ -661,8 +661,10 @@ pub struct LevelMeter {
     pub low_color: Color,
     /// Color of the highs.
     pub high_color: Color,
-    /// Color of the loudest beats.
+    /// Color of loud beats.
     pub peak_color: Color,
+    /// Color of the hardest beats, or a dark shade of the one of loud beats.
+    pub deep_color: Option<Color>,
 }
 
 impl Default for LevelMeter {
@@ -675,7 +677,17 @@ impl Default for LevelMeter {
             low_color: Color::from_rgba8_unpremul(0xff, 0xb3, 0xb4, 255),
             high_color: Color::from_rgba8_unpremul(0xf2, 0xc1, 0x4e, 255),
             peak_color: Color::from_rgba8_unpremul(0xe0, 0x30, 0x4a, 255),
+            deep_color: None,
         }
+    }
+}
+
+impl LevelMeter {
+    pub fn deep_color(&self) -> Color {
+        self.deep_color.unwrap_or_else(|| {
+            let Color { r, g, b, a } = self.peak_color;
+            Color::new_unpremul(r * 0.35, g * 0.35, b * 0.35, a)
+        })
     }
 }
 
@@ -688,6 +700,7 @@ impl MergeWith<LevelMeterPart> for LevelMeter {
 
         merge!((self, part), blot_size, reach);
         merge_clone!((self, part), max_fps, low_color, high_color, peak_color);
+        merge_clone_opt!((self, part), deep_color);
     }
 }
 
@@ -709,6 +722,8 @@ pub struct LevelMeterPart {
     pub high_color: Option<Color>,
     #[knuffel(child)]
     pub peak_color: Option<Color>,
+    #[knuffel(child)]
+    pub deep_color: Option<Color>,
 
     // Options of the former meters along the outline: accepted so that older configs load.
     #[knuffel(child, unwrap(argument))]

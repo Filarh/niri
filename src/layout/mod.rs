@@ -60,6 +60,7 @@ use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::scrolling::ScrollDirection;
 use crate::niri_render_elements;
 use crate::render_helpers::background_effect::{BackgroundEffectElement, Header};
+use crate::render_helpers::canvas_relief::Relief;
 use crate::render_helpers::offscreen::OffscreenData;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::snapshot::RenderSnapshot;
@@ -260,6 +261,13 @@ pub trait LayoutElement {
     /// Level in [0, 1] shown by the level meter (or, with the level meter off, by which the
     /// border and focus ring blend towards their level color).
     fn border_level(&self) -> f32;
+
+    /// The parts of the element that nothing behind it shows through, relative to its geometry.
+    ///
+    /// Not finding all of them only wastes some work on what's behind.
+    fn opaque_areas(&self) -> Vec<Rectangle<f64, Logical>> {
+        vec![Rectangle::from_size(self.size().to_f64())]
+    }
 
     /// Changes every time that the level or its profile are set, even to the same values.
     fn border_level_serial(&self) -> u32 {
@@ -1766,10 +1774,12 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     /// Advances the wet paint on an output; call once per frame, when the canvas is on the screen.
-    pub fn update_ink(&mut self, output: &Output) {
+    ///
+    /// `relief` is of the picture that the canvas shows.
+    pub fn update_ink(&mut self, output: &Output, relief: Option<&Relief>) {
         if let Some(mon) = self.monitor_for_output_mut(output) {
             for (ws, _) in mon.workspaces_with_render_geo_mut(true) {
-                ws.update_ink();
+                ws.update_ink(relief);
             }
         }
     }

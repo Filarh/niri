@@ -5,6 +5,7 @@ use std::rc::Rc;
 use niri_config::utils::MergeWith as _;
 use niri_config::{Color, CornerRadius, GradientInterpolation};
 use niri_ipc::WindowLayout;
+use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
@@ -24,6 +25,7 @@ use crate::render_helpers::background_effect::{BackgroundEffectElement, Snapshot
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::{ClippedSurfaceRenderElement, RoundedCornerDamage};
 use crate::render_helpers::damage::ExtraDamage;
+use crate::render_helpers::light;
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::oil::OilOptions;
 use crate::render_helpers::renderer::NiriRenderer;
@@ -562,8 +564,8 @@ impl<W: LayoutElement> Tile<W> {
         self.fullscreen_backdrop.resize(animated_tile_size);
     }
 
-    /// The window as seen by the wet paint on the canvas behind it, for a tile at `location`.
-    pub fn ink_player(&mut self, location: Point<f64, Logical>) -> Player<'_> {
+    /// The areas that nothing behind the tile shows through, for a tile at `location`.
+    pub fn covers(&self, location: Point<f64, Logical>) -> Vec<Rectangle<f64, Logical>> {
         let size = self.animated_tile_size();
         let radius = self.window.geometry_corner_radius();
         let radius = radius
@@ -578,11 +580,50 @@ impl<W: LayoutElement> Tile<W> {
                 .max(radius.bottom_left)
                 .max(radius.bottom_right)
         };
+        let edge = f64::from(edge);
+        let whole = Rectangle::new(
+            location + Point::from((edge, edge)),
+            size - Size::from((edge, edge)).upscale(2.),
+        );
+        if whole.size.w <= 0. || whole.size.h <= 0. {
+            return Vec::new();
+        }
 
+        let rules = self.window.rules();
+        let effect = rules.background_effect;
+        // Such effects show the backdrop instead of what's right behind.
+        let shows_backdrop = effect.xray.unwrap_or(true)
+            && (effect.xray == Some(true) || effect.oil == Some(true) || effect.blur == Some(true));
+        let has_backdrop = self.fullscreen_progress() == 1. || shows_backdrop;
+        if has_backdrop && self.alpha_animation.is_none() {
+            return vec![whole];
+        }
+
+        let see_through = self.alpha_animation.is_some()
+            || (rules.opacity.is_some_and(|opacity| opacity < 1.)
+                && !self.window.is_ignoring_opacity_window_rule());
+        if see_through {
+            return Vec::new();
+        }
+        let window_loc = location + self.window_loc();
+        self.window
+            .opaque_areas()
+            .into_iter()
+            .filter_map(|mut area| {
+                area.loc += window_loc;
+                area.intersection(whole)
+            })
+            .collect()
+    }
+
+    /// The window as seen by the wet paint on the canvas behind it, for a tile at `location`.
+    pub fn ink_player(&mut self, location: Point<f64, Logical>) -> Player<'_> {
+        let covers = self.covers(location);
+        let geometry = Rectangle::new(location, self.animated_tile_size());
         Player {
             source: &mut self.ink_source,
-            geometry: Rectangle::new(location, size),
-            edge: f64::from(edge),
+            geometry,
+            covers,
             sound: Sound {
                 serial: self.window.border_level_serial(),
                 level: self.window.border_level(),
@@ -1235,15 +1276,19 @@ impl<W: LayoutElement> Tile<W> {
             let oil_text_shader = (oil_text > 0.)
                 .then(|| ClippedSurfaceRenderElement::oil_text_shader(ctx.renderer).cloned())
                 .flatten();
+            // The light needs the same shader, also where there's nothing to clip.
+            let lit = light::is_lit();
             let clip = |elem| match elem {
                 LayoutElementRenderElement::Wayland(elem) => {
+                    let whole = |elem: &WaylandSurfaceRenderElement<R>| {
+                        elem.geometry(scale).to_f64().to_logical(scale)
+                    };
                     if let Some(shader) = oil_text_shader.clone() {
                         let (geo, radius) = if clip_to_geometry {
                             (geo, radius)
                         } else {
                             // Paint the text without clipping anything.
-                            let geo = elem.geometry(scale).to_f64().to_logical(scale);
-                            (geo, CornerRadius::default())
+                            (whole(&elem), CornerRadius::default())
                         };
                         return ClippedSurfaceRenderElement::new(elem, scale, geo, shader, radius)
                             .with_oil_text(oil_text)
@@ -1251,8 +1296,7 @@ impl<W: LayoutElement> Tile<W> {
                     }
 
                     if let Some((shader, header)) = &header {
-                        let elem_geo = elem.geometry(scale).to_f64().to_logical(scale);
-                        if header.is(elem_geo, geo) {
+                        if header.is(whole(&elem), geo) {
                             return ClippedSurfaceRenderElement::new(
                                 elem,
                                 scale,
@@ -1266,18 +1310,22 @@ impl<W: LayoutElement> Tile<W> {
                     }
 
                     // If we should clip to geometry, render a clipped window.
-                    if clip_to_geometry {
-                        if let Some(shader) = clip_shader.clone() {
-                            if ClippedSurfaceRenderElement::will_clip(&elem, scale, geo, radius) {
-                                return ClippedSurfaceRenderElement::new(
-                                    elem,
-                                    scale,
-                                    geo,
-                                    shader.clone(),
-                                    radius,
-                                )
-                                .into();
-                            }
+                    if let Some(shader) = clip_shader.clone() {
+                        if clip_to_geometry
+                            && ClippedSurfaceRenderElement::will_clip(&elem, scale, geo, radius)
+                        {
+                            return ClippedSurfaceRenderElement::new(
+                                elem, scale, geo, shader, radius,
+                            )
+                            .into();
+                        }
+                        if lit {
+                            let geo = whole(&elem);
+                            let radius = CornerRadius::default();
+                            return ClippedSurfaceRenderElement::new(
+                                elem, scale, geo, shader, radius,
+                            )
+                            .into();
                         }
                     }
 

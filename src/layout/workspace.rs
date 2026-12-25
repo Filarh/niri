@@ -30,6 +30,7 @@ use super::{
 };
 use crate::animation::Clock;
 use crate::niri_render_elements;
+use crate::render_helpers::canvas_relief::Relief;
 use crate::render_helpers::ink::InkRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
@@ -402,7 +403,7 @@ impl<W: LayoutElement> Workspace<W> {
     }
 
     /// Advances the wet paint behind the windows.
-    pub fn update_ink(&mut self) {
+    pub fn update_ink(&mut self, relief: Option<&Relief>) {
         let floating_visible = self.is_floating_visible();
         let scrolling = self.scrolling.tiles_with_render_positions_mut(false);
         let floating = self.floating.tiles_with_render_positions_mut(false);
@@ -416,6 +417,7 @@ impl<W: LayoutElement> Workspace<W> {
             &self.options.layout.level_meter,
             self.clock.now_unadjusted(),
             self.view_size,
+            relief,
             &mut players,
         );
     }
@@ -441,7 +443,8 @@ impl<W: LayoutElement> Workspace<W> {
             return true;
         }
         // The meter paints the canvas. Wet paint takes the new level along with its next step.
-        !self.ink.is_wet() && !Visible::new(view, visible().map(|(_, geo)| geo)).is_empty()
+        let covers = visible().flat_map(|(tile, geo)| tile.covers(geo.loc));
+        !self.ink.is_wet() && !Visible::new(view, covers).is_empty()
     }
 
     pub fn update_config(&mut self, base_options: Rc<Options>) {

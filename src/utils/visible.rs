@@ -11,7 +11,14 @@ impl Visible {
         view: Rectangle<f64, Logical>,
         covers: impl IntoIterator<Item = Rectangle<f64, Logical>>,
     ) -> Self {
-        Self(view.subtract_rects(covers))
+        // One part at a time: Smithay skips some when it subtracts from many at once.
+        let parts = covers.into_iter().fold(vec![view], |parts, cover| {
+            parts
+                .into_iter()
+                .flat_map(|part| part.subtract_rect(cover))
+                .collect()
+        });
+        Self(parts)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -24,6 +31,33 @@ impl Visible {
 
     pub fn overlaps(&self, area: Rectangle<f64, Logical>) -> bool {
         self.0.iter().any(|rect| rect.overlaps(area))
+    }
+
+    /// How far one can go from a point in a direction, a unit vector, until something is in the way.
+    pub fn run(&self, from: Point<f64, Logical>, direction: Point<f64, Logical>) -> f64 {
+        let mut gone = 0.;
+        let mut pos = from;
+        // The parts don't overlap, so every one is left for the next at most once.
+        for _ in 0..self.0.len() {
+            let Some(part) = self.0.iter().find(|part| part.contains(pos)) else {
+                break;
+            };
+            let side = |pos: f64, direction: f64, start: f64, size: f64| {
+                if direction > 0. {
+                    (start + size - pos) / direction
+                } else if direction < 0. {
+                    (start - pos) / direction
+                } else {
+                    f64::MAX
+                }
+            };
+            let across = side(pos.x, direction.x, part.loc.x, part.size.w);
+            let down = side(pos.y, direction.y, part.loc.y, part.size.h);
+            // A bit into the next part.
+            gone += across.min(down) + 0.01;
+            pos = from + direction.upscale(gone);
+        }
+        gone
     }
 
     /// For every part, what of it is under the given areas: one rectangle around all of them.
@@ -98,6 +132,33 @@ mod tests {
             .around(&[rect(-5., 10., 10., 10.), rect(10., 50., 30., 10.)])
             .collect();
         assert_eq!(around, [rect(0., 10., 20., 50.)]);
+    }
+
+    #[test]
+    fn every_cover_hides_all_that_is_under_it() {
+        let covers = [rect(10., 10., 30., 40.), rect(41., 0., 59., 60.)];
+        let visible = Visible::new(rect(0., 0., 100., 60.), covers);
+        for cover in covers {
+            assert!(!visible.overlaps(cover));
+        }
+        assert!(visible.contains(Point::from((40.5, 30.))));
+    }
+
+    #[test]
+    fn one_can_go_until_something_is_in_the_way() {
+        // Around a hole in the middle.
+        let visible = Visible::new(rect(0., 0., 100., 100.), [rect(40., 40., 20., 20.)]);
+        let run = |x: f64, y: f64, dx: f64, dy: f64| {
+            visible
+                .run(Point::from((x, y)), Point::from((dx, dy)))
+                .round()
+        };
+        assert_eq!(run(10., 50., 1., 0.), 30.);
+        assert_eq!(run(10., 10., 1., 0.), 90.);
+        assert_eq!(run(10., 10., 0., 1.), 90.);
+        assert_eq!(run(90., 90., -1., 0.), 90.);
+        assert_eq!(run(50., 50., 1., 0.), 0.);
+        assert_eq!(run(10., 10., 0.8, 0.6), 50.);
     }
 
     #[test]

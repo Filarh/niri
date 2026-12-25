@@ -36,6 +36,7 @@ use wayland_backend::server::Credentials;
 use crate::handlers::KdeDecorationsModeState;
 use crate::niri::ClientState;
 
+pub mod grooves;
 pub mod id;
 pub mod region;
 pub mod scale;

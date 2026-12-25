@@ -52,6 +52,11 @@ impl CursorManager {
         }
     }
 
+    /// Whether the client under the pointer hides it.
+    pub fn is_hidden(&self) -> bool {
+        matches!(self.current_cursor, CursorImageStatus::Hidden)
+    }
+
     /// Reload the cursor theme.
     pub fn reload(&mut self, theme: &str, size: u8) {
         Self::ensure_env(theme, size);

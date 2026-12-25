@@ -260,7 +260,7 @@ struct OilProgramInner {
 
 /// A program that fills its target with a function of one texture.
 #[derive(Debug)]
-struct PassProgram {
+pub(super) struct PassProgram {
     program: ffi::types::GLuint,
     uniform_tex: ffi::types::GLint,
     uniform_texel: ffi::types::GLint,
@@ -306,7 +306,7 @@ struct StrokeProgram {
 }
 
 impl PassProgram {
-    unsafe fn compile(gl: &ffi::Gles2, src: &str) -> Result<Self, GlesError> {
+    pub(super) unsafe fn compile(gl: &ffi::Gles2, src: &str) -> Result<Self, GlesError> {
         let program = unsafe { link_program(gl, include_str!("shaders/blur.vert"), src)? };
 
         // Uniforms missing from a given shader get location -1, which glUniform* ignores.
@@ -335,6 +335,7 @@ impl StrokeProgram {
                 ),
                 concat!(
                     include_str!("shaders/oil_stroke.frag"),
+                    include_str!("shaders/noise.frag"),
                     include_str!("shaders/relief.frag")
                 ),
             )?
@@ -370,6 +371,7 @@ impl LettersProgram {
                 ),
                 concat!(
                     include_str!("shaders/oil_letters.frag"),
+                    include_str!("shaders/noise.frag"),
                     include_str!("shaders/relief.frag")
                 ),
             )?
@@ -859,7 +861,7 @@ unsafe fn draw_strips(
 
 /// Fills `dst` with the result of `program` on `src`; `texel` is the size of one texel of the
 /// downsampled picture.
-unsafe fn run_pass(
+pub(super) unsafe fn run_pass(
     gl: &ffi::Gles2,
     program: &PassProgram,
     texel: (f32, f32),

@@ -555,18 +555,21 @@ At level 0 (the default) nothing is drawn, and the paint that's left dries.
 
 The paint follows a *profile* of values along the outline of the window, set through IPC.
 Every beat of a value brings out a blot, hard beats throw droplets far out, and paint keeps seeping out while the value stays high.
-Blots glide, flow together, thin out until the canvas shows through, and are gone.
+Blots glide, flow together, dry to a thin film and are gone.
+Loud ones run on until they leave the screen, along the brush strokes of the picture on the canvas, if there's one, and leave a tail.
 For example, niri-vu wraps the audio spectrum around the window: the bass at the bottom, in big blots, and the highs at the top, in small ones.
 
 The paint has a relief like everything else that's painted: the [pointer light](./Configuration:-Miscellaneous.md#pointer-light) lights it, and while that's on, the pointer also drags wet paint along.
 
-Only paint that can be seen is kept, computed and drawn: there's none under windows, on hidden workspaces, or around a window that fills the screen.
+Only paint that can be seen is kept, computed and drawn.
+It goes on behind translucent windows, but not behind what a window tells is opaque, on hidden workspaces, or around an opaque window that fills the screen.
 
 - `blot-size`: radius of a full blot, in logical pixels.
-- `reach`: how far out from the window the loudest sound pushes the paint, in logical pixels.
+- `reach`: how far out from the window sound that isn't loud enough to run pushes the paint, in logical pixels.
 - `max-fps`: how many times per second the paint can move, 0 for no limit. The displays can only show whole frames, so it can be a bit less; every step also repaints translucent windows over the paint.
 - `low-color`, `high-color`: color of the paint at the bottom and at the top of the window.
 - `peak-color`: the paint goes towards this color the louder the sound.
+- `deep-color`: color of the hardest and fastest beats. By default, a dark shade of `peak-color`.
 
 ```kdl
 layout {
@@ -577,6 +580,7 @@ layout {
         low-color "#ffb3b4"
         high-color "#f2c14e"
         peak-color "#e0304a"
+        deep-color "#4e111a"
     }
 }
 ```

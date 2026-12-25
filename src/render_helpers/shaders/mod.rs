@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use glam::Mat3;
 use smithay::backend::renderer::gles::{
@@ -9,6 +10,7 @@ use smithay::backend::renderer::gles::{
 use super::renderer::NiriRenderer;
 use super::shader_element::ShaderProgram;
 use crate::render_helpers::blur::BlurProgram;
+use crate::render_helpers::canvas_relief::HeightsProgram;
 use crate::render_helpers::ink::BlotProgram;
 use crate::render_helpers::light;
 use crate::render_helpers::oil::OilProgram;
@@ -18,6 +20,8 @@ pub struct Shaders {
     pub ink: Option<ShaderProgram>,
     /// Sums up the blots that `ink` shows.
     pub ink_blot: Option<BlotProgram>,
+    /// Reads the relief of the picture that `ink` runs over.
+    pub heights: Option<Rc<HeightsProgram>>,
     pub shadow: Option<ShaderProgram>,
     pub clipped_surface: Option<GlesTexProgram>,
     /// `clipped_surface` with text painted with a brush.
@@ -102,8 +106,14 @@ impl Shaders {
                 UniformName::new("texel", UniformType::_2f),
                 UniformName::new("thin", UniformType::_1f),
                 UniformName::new("creep", UniformType::_1f),
+                UniformName::new("low", UniformType::_3f),
+                UniformName::new("high", UniformType::_3f),
+                UniformName::new("peak", UniformType::_3f),
+                UniformName::new("deep", UniformType::_3f),
+                UniformName::new("relief_on", UniformType::_1f),
+                UniformName::new("relief_flip", UniformType::_1f),
             ]),
-            &["ink"],
+            &["ink", "relief"],
         )
         .map_err(|err| {
             warn!("error compiling ink shader: {err:?}");
@@ -113,6 +123,13 @@ impl Shaders {
         let ink_blot = BlotProgram::compile(renderer)
             .map_err(|err| {
                 warn!("error compiling ink blot shader: {err:?}");
+            })
+            .ok();
+
+        let heights = HeightsProgram::compile(renderer)
+            .map(Rc::new)
+            .map_err(|err| {
+                warn!("error compiling heights shader: {err:?}");
             })
             .ok();
 
@@ -331,6 +348,7 @@ impl Shaders {
             border,
             ink,
             ink_blot,
+            heights,
             shadow,
             clipped_surface,
             clipped_surface_oil_text,

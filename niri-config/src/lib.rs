@@ -1456,6 +1456,7 @@ mod tests {
                         b: 0.2901961,
                         a: 1.0,
                     },
+                    deep_color: None,
                 },
                 preset_column_widths: [
                     Proportion(

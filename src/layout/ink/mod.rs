@@ -1,7 +1,8 @@
 //! Wet paint on the canvas behind the windows of a workspace, driven by the sound that they make.
 //!
-//! The canvas is below all windows, so the paint is only kept where nothing covers it: see
-//! [`Visible`]. With nothing to show this costs nothing, and doesn't ask for frames.
+//! The canvas is below all windows. Every window tells which parts of it nothing shows through, and
+//! [`Visible`] is what's left: paint only runs, lives and gets drawn there, also behind a
+//! translucent window. With nothing to show this costs nothing, and doesn't ask for frames.
 
 mod pool;
 mod source;
@@ -14,15 +15,13 @@ use niri_config::LevelMeter;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use self::pool::{Pool, CREEP, THIN};
-use self::source::{Palette, Spill};
+use self::source::{Push, Spill};
 pub use self::source::{Sound, Source};
+use crate::render_helpers::canvas_relief::Relief;
 use crate::render_helpers::ink::{InkCanvas, InkRenderElement, Look, Stamp};
-use crate::render_helpers::pace::{interval, Pace};
+use crate::render_helpers::pace::Pace;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::utils::visible::Visible;
-
-/// Longest step, unless the pace is slower; after a longer pause the paint has dried unseen.
-const MAX_STEP: Duration = Duration::from_millis(250);
 
 /// Height of the strips that the paint is drawn in, in logical pixels: lower ones follow it more
 /// closely, but there are more of them.
@@ -32,8 +31,8 @@ const STRIP: f64 = 32.;
 pub struct Player<'a> {
     pub source: &'a mut Source,
     pub geometry: Rectangle<f64, Logical>,
-    /// How far in from its edges the window lets the canvas through.
-    pub edge: f64,
+    /// The parts of the canvas that the window hides.
+    pub covers: Vec<Rectangle<f64, Logical>>,
     pub sound: Sound<'a>,
 }
 
@@ -42,8 +41,6 @@ pub struct Ink {
     pool: Pool,
     rng: Rng,
     pace: Pace,
-    /// Where the paint is drawn: the visible canvas, and a bit under the edges of the windows.
-    shown: Visible,
     canvas: RefCell<InkCanvas>,
 }
 
@@ -53,7 +50,6 @@ impl Ink {
             pool: Pool::default(),
             rng: Rng::new(),
             pace: Pace::default(),
-            shown: Visible::default(),
             canvas: RefCell::default(),
         }
     }
@@ -77,6 +73,7 @@ impl Ink {
         config: &LevelMeter,
         now: Duration,
         view: Size<f64, Logical>,
+        relief: Option<&Relief>,
         players: &mut [Player],
     ) {
         let playing = !config.off
@@ -90,30 +87,26 @@ impl Ink {
         let Some(step) = self.pace.step(now, config.max_fps) else {
             return;
         };
-        let dt = if step > MAX_STEP.max(interval(config.max_fps) * 2) {
-            self.pool.clear();
-            0.
-        } else {
-            step.as_secs_f64()
-        };
+        let dt = step.as_secs_f64();
 
         let was_empty = self.pool.is_empty();
-        let view = Rectangle::from_size(view);
-        let canvas = Visible::new(view, players.iter().map(|player| player.geometry));
-        self.shown = Visible::new(view, players.iter().filter_map(Player::cover));
-        self.pool.advance(dt, &canvas);
+        let canvas = Visible::new(
+            Rectangle::from_size(view),
+            players
+                .iter()
+                .flat_map(|player| player.covers.iter().copied()),
+        );
+        let grooves = relief.map(|relief| &*relief.grooves);
+        self.pool.advance(dt, &canvas, view, grooves);
 
         if playing {
             let mut to = Spill {
                 pool: &mut self.pool,
                 rng: &mut self.rng,
                 canvas: &canvas,
-                palette: Palette {
+                push: Push {
                     size: config.blot_size,
                     reach: config.reach,
-                    low: config.low_color,
-                    high: config.high_color,
-                    peak: config.peak_color,
                 },
             };
             for player in players.iter_mut() {
@@ -130,8 +123,8 @@ impl Ink {
 
         let blots = self.pool.blots();
         let areas: Vec<_> = blots.iter().map(|blot| blot.area()).collect();
-        let parts = self.shown.around(&areas);
-        let strips = self.shown.strips(&areas, STRIP);
+        let parts = canvas.around(&areas);
+        let strips = canvas.strips(&areas, STRIP);
         let stamps = blots.iter().map(|blot| Stamp {
             center: blot.pos,
             axis: blot.axis(),
@@ -139,17 +132,25 @@ impl Ink {
             stretch: blot.stretch(),
             reach: pool::REACH,
             thickness: blot.thickness as f32,
-            color: blot.color,
+            pigment: [blot.pigment.pitch, blot.pigment.heat],
+            wetness: blot.wetness() as f32,
             seed: blot.seed,
             uneven: blot.uneven(),
         });
         let look = Look {
             thin: THIN,
             creep: CREEP as f32,
+            colors: [
+                config.low_color,
+                config.high_color,
+                config.peak_color,
+                config.deep_color(),
+            ]
+            .map(|color| [color.r, color.g, color.b]),
         };
         self.canvas
             .get_mut()
-            .update(view.size, look, parts, strips, stamps);
+            .update(view, look, relief, parts, strips, stamps);
     }
 
     pub fn render(
@@ -168,15 +169,6 @@ impl Ink {
     }
 }
 
-impl Player<'_> {
-    /// The part of the window that nothing shows through.
-    fn cover(&self) -> Option<Rectangle<f64, Logical>> {
-        let size = self.geometry.size - Size::from((self.edge, self.edge)).upscale(2.);
-        let loc = self.geometry.loc + Point::from((self.edge, self.edge));
-        (size.w > 0. && size.h > 0.).then(|| Rectangle::new(loc, size))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,7 +178,7 @@ mod tests {
         let mut players = [Player {
             source: &mut source,
             geometry: window,
-            edge: 10.,
+            covers: vec![window],
             sound: Sound {
                 serial: now as u32 + 1,
                 level,
@@ -195,7 +187,7 @@ mod tests {
         }];
         let view = Size::from((1000., 600.));
         let now = Duration::from_millis(1000 + now);
-        ink.update(&LevelMeter::default(), now, view, &mut players);
+        ink.update(&LevelMeter::default(), now, view, None, &mut players);
     }
 
     #[test]
@@ -209,18 +201,59 @@ mod tests {
     }
 
     #[test]
+    fn paint_goes_on_behind_a_translucent_window() {
+        let mut ink = Ink::new();
+        let window = Rectangle::new(Point::from((100., 100.)), Size::from((300., 400.)));
+        let mut source = Source::default();
+        let mut paint = |hides: bool| {
+            // Another window fills everything next to it.
+            let other = Rectangle::new(Point::from((410., 0.)), Size::from((590., 600.)));
+            let mut other_source = Source::default();
+            for i in 0..40 {
+                let sound = |serial| Sound {
+                    serial,
+                    level: if i % 5 == 0 { 1. } else { 0.1 },
+                    profile: &[],
+                };
+                let mut players = [
+                    Player {
+                        source: &mut source,
+                        geometry: window,
+                        covers: vec![window],
+                        sound: sound(i + 1 + 100 * u32::from(hides)),
+                    },
+                    Player {
+                        source: &mut other_source,
+                        geometry: other,
+                        covers: if hides { vec![other] } else { vec![] },
+                        sound: sound(0),
+                    },
+                ];
+                let now = Duration::from_millis(1000 + u64::from(i) * 42)
+                    + Duration::from_secs(100) * u32::from(hides);
+                let view = Size::from((1000., 600.));
+                ink.update(&LevelMeter::default(), now, view, None, &mut players);
+            }
+            let far = |blot: &&pool::Blot| blot.pos.x > 600.;
+            ink.pool.blots().iter().find(far).copied()
+        };
+        assert!(paint(false).is_some());
+        assert_eq!(paint(true), None);
+    }
+
+    #[test]
     fn paint_dries_after_the_music_and_a_long_pause_clears_it() {
         let window = Rectangle::new(Point::from((300., 150.)), Size::from((400., 300.)));
         let mut ink = Ink::new();
         play(&mut ink, 0, 0.9, window);
         play(&mut ink, 40, 0.9, window);
         assert!(!ink.pool.is_empty());
-        for i in 2..100 {
+        for i in 2..250 {
             play(&mut ink, i * 40, 0., window);
         }
         assert!(ink.pool.is_empty());
 
-        play(&mut ink, 4040, 0.9, window);
+        play(&mut ink, 10_040, 0.9, window);
         assert!(!ink.pool.is_empty());
         play(&mut ink, 60_000, 0., window);
         assert!(ink.pool.is_empty());
@@ -231,11 +264,11 @@ mod tests {
         let window = Rectangle::new(Point::from((300., 150.)), Size::from((400., 300.)));
         let mut ink = Ink::new();
         let mut source = Source::default();
-        for i in 0..200 {
+        for i in 0..300 {
             let mut players = [Player {
                 source: &mut source,
                 geometry: window,
-                edge: 10.,
+                covers: vec![window],
                 sound: Sound {
                     serial: 1,
                     level: 0.9,
@@ -244,7 +277,7 @@ mod tests {
             }];
             let now = Duration::from_millis(1000 + i * 40);
             let view = Size::from((1000., 600.));
-            ink.update(&LevelMeter::default(), now, view, &mut players);
+            ink.update(&LevelMeter::default(), now, view, None, &mut players);
             assert!(i > 0 || !ink.pool.is_empty());
         }
         assert!(ink.pool.is_empty());

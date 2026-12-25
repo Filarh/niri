@@ -27,12 +27,22 @@ uniform vec2 niri_light_material;
 // Squared roughness of the varnish.
 const float NIRI_VARNISH = 0.10;
 
-// Falls off smoothly to 0 at the reach of the light.
+float niri_noise(vec2 p);
+float niri_spread(vec2 around, float seed);
+
+// Falls off smoothly to 0 at the reach of the light at most. It isn't a disc: it spreads like paint
+// does, and its shape changes as it wanders over the canvas.
 float niri_light_falloff() {
     if (niri_light.z <= 0.0)
         return 0.0;
     vec2 d = (niri_light.xy - gl_FragCoord.xy) / niri_light.z;
-    float t = max(1.0 - dot(d, d), 0.0);
+    float r = length(d);
+    if (r >= 1.0)
+        return 0.0;
+    float reach = 0.55 + 0.45 * smoothstep(0.15, 0.85, niri_spread(d / max(r, 0.001), dot(niri_light.xy, vec2(0.0031, 0.0023))));
+    // Wisps at its edge, that stay where they are on the canvas.
+    r /= reach * (1.0 - 0.25 * niri_noise(gl_FragCoord.xy / 38.0));
+    float t = max(1.0 - r * r, 0.0);
     return t * t;
 }
 

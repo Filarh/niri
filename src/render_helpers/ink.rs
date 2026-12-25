@@ -1,5 +1,6 @@
-//! Draws wet paint: blots are first summed up into a texture with the color and the thickness of the
-//! paint, where they flow together, and `ink.frag` turns that into paint with a relief.
+//! Draws wet paint: blots are first summed up into a texture with the pigment and the thickness of
+//! the paint, where they flow together, and `ink.frag` turns that into paint with a relief that
+//! settles into the relief of the picture below.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -16,6 +17,7 @@ use smithay::gpu_span_location;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size};
 
+use super::canvas_relief::Relief;
 use super::gl_pass::{draw_triangles, set_target};
 use super::renderer::AsGlesFrame as _;
 use super::shader_element::ShaderRenderElement;
@@ -39,15 +41,18 @@ pub struct Stamp {
     /// How far it can reach out, relative to the radius.
     pub reach: f64,
     pub thickness: f32,
-    pub color: [f32; 3],
+    /// Place in the colors of the [`Look`]: from low to high, and from calm to the deepest.
+    pub pigment: [f32; 2],
+    /// From 1 to 0 for dry.
+    pub wetness: f32,
     pub seed: f32,
     /// How uneven the shape is, from 0 for round to 1.
     pub uneven: f32,
 }
 
 impl Stamp {
-    /// Two triangles: position on the canvas, position in the blot, color, thickness, seed,
-    /// unevenness.
+    /// Two triangles: position on the canvas, position in the blot, pigment and wetness, thickness,
+    /// seed, unevenness.
     fn vertices(&self) -> [[f32; VERTEX]; 6] {
         let across = Point::<f64, Logical>::from((-self.axis.y, self.axis.x));
         [
@@ -63,15 +68,15 @@ impl Stamp {
             let pos = self.center
                 + self.axis.upscale(x * self.radius * self.stretch)
                 + across.upscale(y * self.radius);
-            let [r, g, b] = self.color;
+            let [pitch, heat] = self.pigment;
             [
                 pos.x as f32,
                 pos.y as f32,
                 x as f32,
                 y as f32,
-                r,
-                g,
-                b,
+                pitch,
+                heat,
+                self.wetness,
                 self.thickness,
                 self.seed,
                 self.uneven,
@@ -85,7 +90,8 @@ impl Stamp {
 pub struct BlotProgram {
     program: ffi::types::GLuint,
     uniform_size: ffi::types::GLint,
-    /// Position on the canvas, position in the blot, color, and thickness, seed and unevenness.
+    /// Position on the canvas, position in the blot, pigment and wetness, and thickness,
+    /// seed and unevenness.
     attributes: [(ffi::types::GLint, i32); 4],
 }
 
@@ -106,7 +112,7 @@ impl BlotProgram {
                 attributes: [
                     (gl.GetAttribLocation(program, c"pos".as_ptr()), 2),
                     (gl.GetAttribLocation(program, c"local".as_ptr()), 2),
-                    (gl.GetAttribLocation(program, c"color".as_ptr()), 3),
+                    (gl.GetAttribLocation(program, c"pigment".as_ptr()), 3),
                     (gl.GetAttribLocation(program, c"paint".as_ptr()), 3),
                 ],
             })
@@ -144,6 +150,7 @@ pub struct InkCanvas {
     id: Id,
     size: Size<f64, Logical>,
     look: Look,
+    relief: Option<Relief>,
     parts: Vec<Rectangle<f64, Logical>>,
     strips: Vec<Rectangle<f64, Logical>>,
     vertices: Vec<[f32; VERTEX]>,
@@ -161,6 +168,8 @@ pub struct Look {
     pub thin: f32,
     /// How far paint creeps along the grain of the canvas, in logical pixels.
     pub creep: f32,
+    /// Low, high, peak and deep.
+    pub colors: [[f32; 3]; 4],
 }
 
 impl Default for InkCanvas {
@@ -169,6 +178,7 @@ impl Default for InkCanvas {
             id: Id::new(),
             size: Size::default(),
             look: Look::default(),
+            relief: None,
             parts: Vec::new(),
             strips: Vec::new(),
             vertices: Vec::new(),
@@ -191,6 +201,7 @@ impl InkCanvas {
         &mut self,
         size: Size<f64, Logical>,
         look: Look,
+        relief: Option<&Relief>,
         parts: impl Iterator<Item = Rectangle<f64, Logical>>,
         strips: impl Iterator<Item = Rectangle<f64, Logical>>,
         stamps: impl Iterator<Item = Stamp>,
@@ -200,6 +211,7 @@ impl InkCanvas {
             self.texture = None;
         }
         self.look = look;
+        self.relief = relief.cloned();
         self.parts.clear();
         self.parts.extend(parts);
         self.strips.clear();
@@ -251,6 +263,7 @@ impl InkCanvas {
         if self.parts.is_empty() {
             // Dry paint keeps no video memory.
             self.texture = None;
+            self.relief = None;
             return Ok(None);
         }
         let Some(program) = Shaders::get(renderer).ink_blot.clone() else {
@@ -265,6 +278,11 @@ impl InkCanvas {
             .context("error summing up blots")?;
 
         let canvas_size = [self.size.w as f32, self.size.h as f32];
+        let [low, high, peak, deep] = self.look.colors;
+        // Without a relief any texture does, since it isn't looked at.
+        let relief = self.relief.as_ref();
+        let relief_texture = relief.map_or(&texture, |relief| &relief.texture).clone();
+        let flag = |on: bool| if on { 1f32 } else { 0. };
         let shader = ShaderRenderElement::new(
             ProgramType::Ink,
             self.size,
@@ -276,8 +294,17 @@ impl InkCanvas {
                 Uniform::new("texel", canvas_size.map(|size| DOWNSAMPLE as f32 / size)),
                 Uniform::new("thin", self.look.thin),
                 Uniform::new("creep", self.look.creep),
+                Uniform::new("low", low),
+                Uniform::new("high", high),
+                Uniform::new("peak", peak),
+                Uniform::new("deep", deep),
+                Uniform::new("relief_on", flag(relief.is_some())),
+                Uniform::new("relief_flip", flag(relief.is_some_and(|r| r.flipped))),
             ]),
-            HashMap::from([(String::from("ink"), texture.clone())]),
+            HashMap::from([
+                (String::from("ink"), texture.clone()),
+                (String::from("relief"), relief_texture),
+            ]),
             Kind::Unspecified,
         );
         self.texture = Some((context, texture));
@@ -476,7 +503,8 @@ mod tests {
             stretch: 2.,
             reach: 1.5,
             thickness: 1.,
-            color: [1.; 3],
+            pigment: [1.; 2],
+            wetness: 1.,
             seed: 0.,
             uneven: 1.,
         };

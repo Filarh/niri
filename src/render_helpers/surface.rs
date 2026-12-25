@@ -4,8 +4,8 @@ use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::{import_surface, RendererSurfaceStateUserData};
 use smithay::backend::renderer::{ImportAll, Renderer};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Physical, Point, Scale};
-use smithay::wayland::compositor::{with_surface_tree_downward, TraversalAction};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
+use smithay::wayland::compositor::{with_surface_tree_downward, SurfaceData, TraversalAction};
 
 use super::texture::TextureBuffer;
 use super::BakedBuffer;
@@ -79,6 +79,42 @@ pub fn render_snapshot_from_surface_tree(
         },
         |_, _, _| true,
     );
+}
+
+/// The areas of a surface tree at `location` that nothing shows through, as told by the clients.
+pub fn opaque_areas(
+    surface: &WlSurface,
+    location: Point<f64, Logical>,
+) -> Vec<Rectangle<f64, Logical>> {
+    let place = |states: &SurfaceData, location: &Point<f64, Logical>| {
+        let data = states.data_map.get::<RendererSurfaceStateUserData>()?;
+        let view = data.lock().unwrap().view()?;
+        Some(*location + view.offset.to_f64())
+    };
+
+    let mut areas = Vec::new();
+    with_surface_tree_downward(
+        surface,
+        location,
+        |_, states, location| match place(states, location) {
+            Some(location) => TraversalAction::DoChildren(location),
+            None => TraversalAction::SkipChildren,
+        },
+        |_, states, location| {
+            let Some(location) = place(states, location) else {
+                return;
+            };
+            let data = states.data_map.get::<RendererSurfaceStateUserData>();
+            let data = data.unwrap().lock().unwrap();
+            areas.extend(data.opaque_regions().into_iter().flatten().map(|area| {
+                let mut area = area.to_f64();
+                area.loc += location;
+                area
+            }));
+        },
+        |_, _, _| true,
+    );
+    areas
 }
 
 pub fn push_elements_from_surface_tree<R>(

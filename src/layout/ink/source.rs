@@ -1,10 +1,9 @@
 //! Where wet paint comes from: the outline of a window that makes sound.
 
 use fastrand::Rng;
-use niri_config::Color;
 use smithay::utils::{Logical, Point, Rectangle};
 
-use super::pool::{between, Blot, Pool, DRAG};
+use super::pool::{between, Blot, Pigment, Pool};
 use crate::utils::visible::Visible;
 
 /// Equal stretches of the outline, each with its own sound.
@@ -17,6 +16,10 @@ const FALL: f32 = 0.06;
 const SPLASH: f32 = 0.3;
 /// Spills per second out of a stretch at full volume between beats.
 const SEEP: f32 = 1.4;
+/// Longest time that paint gathers for: after a longer pause there was nothing to hear.
+const MAX_GATHER: f64 = 0.25;
+/// Value from which on paint runs as far as the canvas can be seen, rather than only so far.
+const RUNS_FROM: f64 = 0.55;
 /// How far out from the outline the canvas has to be visible for paint to come out there.
 const LIP: f64 = 4.;
 
@@ -51,30 +54,20 @@ impl Beat {
     }
 }
 
-/// How the paint looks and how far it goes.
+/// How big the blots are and how far they go.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Palette {
+pub struct Push {
     /// Radius of a full blot.
     pub size: f64,
-    /// How far out the loudest sound pushes the paint.
+    /// How far out a sound that isn't loud enough to run pushes the paint at most.
     pub reach: f64,
-    pub low: Color,
-    pub high: Color,
-    pub peak: Color,
 }
 
-impl Palette {
-    /// `pitch` and `strength` are in [0, 1].
-    fn color(&self, pitch: f32, strength: f32) -> [f32; 3] {
-        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let loud = ((strength - 0.45) / 0.55).clamp(0., 1.);
-        let channel = |low, high, peak| mix(mix(low, high, pitch), peak, loud * 0.8);
-        [
-            channel(self.low.r, self.high.r, self.peak.r),
-            channel(self.low.g, self.high.g, self.peak.g),
-            channel(self.low.b, self.high.b, self.peak.b),
-        ]
-    }
+/// How hard a value hits, from 0 to 1. A fast rise adds to a loud value.
+fn heat(value: f32, rise: Option<f32>) -> f32 {
+    let loud = ((value - 0.45) / 0.55).clamp(0., 1.);
+    let fast = ((rise.unwrap_or(0.) - SPLASH) / (1. - SPLASH)).clamp(0., 1.);
+    loud * (0.65 + 0.7 * fast).min(1.)
 }
 
 /// The latest values of a window.
@@ -94,7 +87,7 @@ pub struct Spill<'a> {
     pub rng: &'a mut Rng,
     /// What of the canvas is visible: nothing is spilled elsewhere.
     pub canvas: &'a Visible,
-    pub palette: Palette,
+    pub push: Push,
 }
 
 /// The sound of one window.
@@ -133,7 +126,7 @@ impl Source {
         for i in 0..STRETCHES {
             let value = profile_at(sound.profile, i).unwrap_or(sound.level);
             let rise = self.beats[i].advance(value);
-            self.gathered[i] += value * value * SEEP * dt as f32;
+            self.gathered[i] += value * value * SEEP * dt.min(MAX_GATHER) as f32;
 
             if rise.is_none() && self.gathered[i] < 1. {
                 continue;
@@ -148,53 +141,38 @@ impl Source {
 
             // The bass is at the bottom, and comes in bigger blots than the highs at the top.
             let pitch = 1. - (2. * along - 1.).abs() as f32;
-            let color = to.palette.color(pitch, value);
-            to.blot(edge, out, color, f64::from(value), f64::from(pitch));
+            let pigment = Pigment {
+                pitch,
+                heat: heat(value, rise),
+            };
+            to.blot(edge, out, pigment, f64::from(value));
             if rise.is_some_and(|rise| rise > SPLASH) {
-                to.splash(edge, out, color, f64::from(value));
+                to.splash(edge, out, pigment, f64::from(value));
             }
         }
     }
 }
 
 impl Spill<'_> {
-    fn add(
-        &mut self,
-        pos: Point<f64, Logical>,
-        direction: Point<f64, Logical>,
-        distance: f64,
-        radius: f64,
-        thickness: f64,
-        color: [f32; 3],
-    ) {
-        // Paint is never mixed the same twice.
-        let mixed = between(self.rng, 0.86, 1.1) as f32;
-        self.pool.add(Blot::new(
-            pos,
-            direction.upscale(distance * DRAG),
-            radius,
-            thickness,
-            color.map(|c| (c * mixed).clamp(0., 1.)),
-            self.rng.f32() * 64.,
-        ));
-    }
-
     fn blot(
         &mut self,
         edge: Point<f64, Logical>,
         out: Point<f64, Logical>,
-        color: [f32; 3],
+        pigment: Pigment,
         strength: f64,
-        pitch: f64,
     ) {
         let varied = between(self.rng, 0.6, 1.25);
-        let radius = self.palette.size * varied * (0.45 + 0.75 * strength) * (1.35 - 0.7 * pitch);
-        let distance = self.palette.reach * strength * strength * between(self.rng, 0.2, 0.9);
-        let turn = between(self.rng, -0.9, 0.9);
+        let radius = self.push.size
+            * varied
+            * (0.45 + 0.75 * strength)
+            * (1.35 - 0.7 * f64::from(pigment.pitch));
+        let near = self.push.reach * strength * strength * between(self.rng, 0.2, 0.9);
         let thickness = 0.75 + 0.95 * strength;
         // Comes out from under the window.
         let pos = edge - out.upscale(radius * 0.4);
-        self.add(pos, turned(out, turn), distance, radius, thickness, color);
+        self.run(
+            pos, edge, out, 0.9, near, radius, thickness, pigment, strength,
+        );
     }
 
     /// Droplets that a hard beat throws far out, the smaller the farther.
@@ -202,20 +180,65 @@ impl Spill<'_> {
         &mut self,
         edge: Point<f64, Logical>,
         out: Point<f64, Logical>,
-        color: [f32; 3],
+        pigment: Pigment,
         strength: f64,
     ) {
         // One direction for all of them, more or less.
-        let aim = between(self.rng, -0.6, 0.6);
+        let out = turned(out, between(self.rng, -0.6, 0.6));
         for _ in 0..3 + (strength * 6.) as usize {
             let small = self.rng.f64();
-            let radius = self.palette.size * (0.30 - 0.22 * small.sqrt());
-            let far = self.palette.reach * strength * (0.35 + 0.65 * small);
-            let distance = far * between(self.rng, 0.6, 1.2);
-            let turn = aim + between(self.rng, -0.45, 0.45);
+            let radius = self.push.size * (0.30 - 0.22 * small.sqrt());
+            let near =
+                self.push.reach * strength * (0.35 + 0.65 * small) * between(self.rng, 0.6, 1.2);
             let thickness = between(self.rng, 1.1, 1.9);
-            self.add(edge, turned(out, turn), distance, radius, thickness, color);
+            self.run(
+                edge, edge, out, 0.45, near, radius, thickness, pigment, strength,
+            );
         }
+    }
+
+    /// Pushes paint out at the outline, up to `spread` to the side of `out`: by `near`, or, if it's
+    /// strong, for as far as it can be seen.
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &mut self,
+        pos: Point<f64, Logical>,
+        edge: Point<f64, Logical>,
+        out: Point<f64, Logical>,
+        spread: f64,
+        near: f64,
+        radius: f64,
+        thickness: f64,
+        pigment: Pigment,
+        strength: f64,
+    ) {
+        let from = edge + out.upscale(LIP);
+        let strong = ((strength - RUNS_FROM) / (1. - RUNS_FROM)).clamp(0., 1.);
+        // Strong paint finds its way: it looks around for where there's room.
+        let looks = 1 + (strong * 3.) as usize;
+        let (mut direction, mut room) = (out, 0.);
+        for _ in 0..looks {
+            let try_direction = turned(out, between(self.rng, -spread, spread));
+            let try_room = self.canvas.run(from, try_direction);
+            if try_room >= room {
+                (direction, room) = (try_direction, try_room);
+            }
+        }
+
+        // All the way until none of it can be seen anymore, but no farther.
+        let gone = room + radius * 2.;
+        let far = gone * between(self.rng, 0.35, 1.);
+        let heat = 1. + 0.4 * f64::from(pigment.heat);
+        let distance = (near * heat + (far - near).max(0.) * strong).min(gone);
+        self.pool.add(Blot::pushed(
+            pos,
+            direction,
+            distance,
+            radius,
+            thickness,
+            pigment,
+            self.rng.f32() * 64.,
+        ));
     }
 }
 
@@ -277,13 +300,10 @@ mod tests {
         Rectangle::new(Point::from((100., 100.)), Size::from((400., 200.)))
     }
 
-    fn palette() -> Palette {
-        Palette {
+    fn push() -> Push {
+        Push {
             size: 30.,
             reach: 200.,
-            low: Color::new_unpremul(1., 0., 0., 1.),
-            high: Color::new_unpremul(0., 1., 0., 1.),
-            peak: Color::new_unpremul(0., 0., 1., 1.),
         }
     }
 
@@ -295,7 +315,7 @@ mod tests {
                 pool: &mut pool,
                 rng: &mut rng,
                 canvas,
-                palette: palette(),
+                push: push(),
             };
             let sound = Sound {
                 serial: i as u32 + 1,
@@ -363,6 +383,41 @@ mod tests {
 
         let pool = play(&mut Source::default(), &Visible::default(), &[0.9, 0., 0.9]);
         assert!(pool.is_empty());
+    }
+
+    #[test]
+    fn loud_paint_runs_as_far_as_it_can_be_seen() {
+        // Lots of room to the right, and something opaque right to the left.
+        let view = Rectangle::from_size(Size::from((3000., 400.)));
+        let left = Rectangle::from_size(Size::from((80., 400.)));
+        let canvas = Visible::new(view, [window(), left]);
+        let rest = |level| {
+            let mut pool = play(&mut Source::default(), &canvas, &[level]);
+            let view = Visible::new(view.to_f64(), []);
+            for _ in 0..24 * 6 {
+                pool.advance(1. / 24., &view, view_size(), None);
+            }
+            pool.blots()
+                .iter()
+                .map(|blot| blot.pos.x)
+                .fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)))
+        };
+        let (left, right) = rest(1.);
+        assert!(right > 1200., "{right}");
+        // No farther than it takes to be gone under it.
+        assert!(left > -100., "{left}");
+    }
+
+    fn view_size() -> Size<f64, Logical> {
+        Size::from((3000., 400.))
+    }
+
+    #[test]
+    fn hard_and_fast_beats_are_the_hottest() {
+        assert_eq!(heat(0.3, Some(0.3)), 0.);
+        assert!(heat(1., None) < 0.7);
+        assert!(heat(1., Some(1.)) > 0.95);
+        assert!(heat(0.9, Some(0.9)) > heat(0.9, Some(0.4)));
     }
 
     #[test]

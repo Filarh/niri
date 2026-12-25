@@ -110,12 +110,15 @@ impl PointerLight {
     ///
     /// The element must go in front of everything that gets lit: damage in front of a framebuffer
     /// effect redraws it without computing it again.
+    ///
+    /// With `keep`, it's there without light too, since removing an element recomputes all effects.
     pub fn light_output(
         &self,
         scale: f64,
         output_size: Size<i32, Physical>,
+        keep: bool,
     ) -> Option<ExtraDamage> {
-        if !self.config.on {
+        if !self.config.on || !(self.lit || keep) {
             return None;
         }
 
@@ -136,9 +139,13 @@ impl PointerLight {
 
         let radius = Point::from((self.config.radius, self.config.radius));
         let size = Size::from((self.config.radius, self.config.radius)).upscale(2.);
-        // Kept when the light is out, since removing an element recomputes all effects.
         Some(self.damage.render(Rectangle::new(self.pos - radius, size)))
     }
+}
+
+/// Whether the output being rendered is lit; call while creating elements.
+pub fn is_lit() -> bool {
+    CURRENT.get().is_some()
 }
 
 /// Puts out the light until the returned value is dropped, for rendering into something that isn't
@@ -303,9 +310,9 @@ mod tests {
     fn stays_put_without_motion() {
         let mut light = PointerLight::default();
         light.update(config(), Some(Point::from((100., 100.))));
-        let a = light.light_output(1., output()).unwrap();
+        let a = light.light_output(1., output(), true).unwrap();
         light.update(config(), Some(Point::from((101., 100.))));
-        let b = light.light_output(1., output()).unwrap();
+        let b = light.light_output(1., output(), true).unwrap();
         put_out();
 
         assert_eq!(a.geometry(1f64.into()), b.geometry(1f64.into()));
@@ -316,12 +323,12 @@ mod tests {
     fn repaints_once_when_put_out() {
         let mut light = PointerLight::default();
         light.update(config(), Some(Point::from((100., 100.))));
-        let a = light.light_output(1., output()).unwrap();
+        let a = light.light_output(1., output(), true).unwrap();
         light.update(config(), None);
         put_out();
-        let b = light.light_output(1., output()).unwrap();
+        let b = light.light_output(1., output(), true).unwrap();
         light.update(config(), None);
-        let c = light.light_output(1., output()).unwrap();
+        let c = light.light_output(1., output(), true).unwrap();
 
         assert!(CURRENT.get().is_none());
         assert_ne!(a.current_commit(), b.current_commit());
@@ -332,7 +339,7 @@ mod tests {
     fn suspending_puts_out_the_light_for_a_while() {
         let mut light = PointerLight::default();
         light.update(config(), Some(Point::from((100., 100.))));
-        light.light_output(1., output());
+        light.light_output(1., output(), true);
         {
             let _guard = suspend();
             assert!(CURRENT.get().is_none());
@@ -346,7 +353,7 @@ mod tests {
         put_out();
         let mut light = PointerLight::default();
         light.update(config(), Some(Point::from((300., 200.))));
-        light.light_output(1., output());
+        light.light_output(1., output(), true);
 
         let dst = Rectangle::new(Point::from((100, 0)), Size::from((800, 500)));
         let damage = [Rectangle::from_size(dst.size)];
@@ -369,7 +376,7 @@ mod tests {
     fn off_has_no_element() {
         let mut light = PointerLight::default();
         light.update(Config::default(), Some(Point::from((100., 100.))));
-        assert!(light.light_output(1., output()).is_none());
+        assert!(light.light_output(1., output(), true).is_none());
     }
 
     /// Something with the size of the output that keeps a copy of what's behind it.
@@ -427,7 +434,7 @@ mod tests {
         let mut frame = |x: f64| {
             light.pace = Pace::default();
             light.update(config(), Some(Point::from((x, 250.))));
-            let elem = light.light_output(1., output()).unwrap();
+            let elem = light.light_output(1., output(), true).unwrap();
             put_out();
             let elements = [TestElement::from(elem), Effect(id.clone()).into()];
             let (damage, states) = tracker.damage_output(1, &elements).unwrap();

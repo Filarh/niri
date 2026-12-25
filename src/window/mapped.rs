@@ -35,7 +35,7 @@ use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::snapshot::RenderSnapshot;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::surface::{
-    push_elements_from_surface_tree, render_snapshot_from_surface_tree,
+    opaque_areas, push_elements_from_surface_tree, render_snapshot_from_surface_tree,
 };
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::{background_effect, BakedBuffer, RenderCtx, RenderTarget};
@@ -1024,6 +1024,10 @@ impl LayoutElement for Mapped {
 
     fn border_level(&self) -> f32 {
         self.border_level
+    }
+
+    fn opaque_areas(&self) -> Vec<Rectangle<f64, Logical>> {
+        opaque_areas(self.toplevel().wl_surface(), self.buf_loc().to_f64())
     }
 
     fn border_level_serial(&self) -> u32 {

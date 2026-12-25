@@ -153,6 +153,7 @@ use crate::protocols::output_management::OutputManagementManagerState;
 use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManagerState};
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
 use crate::render_helpers::blur::BlurOptions;
+use crate::render_helpers::canvas_relief::CanvasRelief;
 use crate::render_helpers::damage::ExtraDamage;
 use crate::render_helpers::debug::push_opaque_regions;
 use crate::render_helpers::framebuffer_effect::FramebufferEffectElement;
@@ -461,6 +462,8 @@ pub struct OutputState {
     pub overview_oil: OverviewOil,
     /// Light that the pointer casts on painted surfaces.
     pub pointer_light: PointerLight,
+    /// The relief of the picture on the canvas, for the wet paint that runs over it.
+    pub canvas_relief: CanvasRelief,
     pub frame_clock: FrameClock,
     pub redraw_state: RedrawState,
     pub on_demand_vrr_enabled: bool,
@@ -3126,6 +3129,7 @@ impl Niri {
             global,
             overview_oil: OverviewOil::new(),
             pointer_light: PointerLight::default(),
+            canvas_relief: CanvasRelief::default(),
             redraw_state: RedrawState::Idle,
             on_demand_vrr_enabled: false,
             unfinished_animations_remain: false,
@@ -4622,13 +4626,13 @@ impl Niri {
         let mon = self.layout.monitor_for_output(output).unwrap();
         let zoom = mon.overview_zoom();
 
-        // Light the relief of everything below. A fullscreen window should be left alone, and can
-        // only skip compositing when it's the only thing on the screen.
-        if !mon.render_above_top_layer() {
-            let size = output_size(output).to_physical_precise_round(output_scale);
-            if let Some(elem) = state.pointer_light.light_output(output_scale.x, size) {
-                push(elem.into());
-            }
+        // Light the relief of everything below. A fullscreen window can only skip compositing when
+        // it's the only thing on the screen, so there the light leaves nothing behind when it's out,
+        // e.g. while a video hides the pointer.
+        let keep = !mon.render_above_top_layer();
+        let size = output_size(output).to_physical_precise_round(output_scale);
+        if let Some(elem) = state.pointer_light.light_output(output_scale.x, size, keep) {
+            push(elem.into());
         }
 
         // Get layer-shell elements.
@@ -4843,8 +4847,35 @@ impl Niri {
         push(backdrop);
     }
 
+    fn update_ink(&mut self, backend: &mut Backend, output: &Output) {
+        // The picture on the canvas is what covers all of it, at the bottom.
+        let layer_map = layer_map_for_output(output);
+        let size = output_size(output).to_i32_round();
+        let picture = layer_map.layers_on(Layer::Background).find_map(|layer| {
+            let geo = layer_map.layer_geometry(layer)?;
+            let mapped = self.mapped_layer_surfaces.get(layer)?;
+            (geo == Rectangle::from_size(size)).then(|| (layer.wl_surface(), mapped.commits()))
+        });
+
+        let state = self.output_state.get_mut(output).unwrap();
+        let off = self.config.borrow().layout.level_meter.off;
+        let relief = backend
+            .with_primary_renderer(|renderer| {
+                let picture = picture.filter(|_| !off);
+                let relief = &mut state.canvas_relief;
+                relief
+                    .update(renderer, picture, get_monotonic_time())
+                    .cloned()
+            })
+            .flatten();
+        self.layout.update_ink(output, relief.as_ref());
+    }
+
     fn update_pointer_light(&mut self, output: &Output) {
         let config = self.config.borrow().pointer_light;
+        // A pointer that isn't there casts no light.
+        let is_shown = self.tablet_cursor_location.is_some()
+            || (self.pointer_visibility.is_visible() && !self.cursor_manager.is_hidden());
         let pos = self
             .tablet_cursor_location
             .unwrap_or_else(|| self.seat.get_pointer().unwrap().current_location());
@@ -4852,7 +4883,7 @@ impl Niri {
             .global_space
             .output_geometry(output)
             .map(|geo| geo.to_f64())
-            .filter(|geo| geo.contains(pos))
+            .filter(|geo| is_shown && geo.contains(pos))
             .map(|geo| pos - geo.loc);
 
         let state = self.output_state.get_mut(output).unwrap();
@@ -5019,7 +5050,7 @@ impl Niri {
 
         self.update_render_elements(Some(output));
         if !self.is_locked() && !self.screenshot_ui.is_open() {
-            self.layout.update_ink(output);
+            self.update_ink(backend, output);
         }
 
         let mut res = RenderResult::Skipped;
