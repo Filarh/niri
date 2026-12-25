@@ -938,8 +938,8 @@ pub enum Action {
     /// option). This can be used to visualize a changing per-window value, such as the window's
     /// audio level.
     ///
-    /// With the default "glow" style, the meter is a glow around the window whose width varies
-    /// along the outline following `profile`, with ink `drops` flying off it. With the "arc"
+    /// With the default "glow" style, the meter is brush strokes of paint along the window outline,
+    /// as heavy as the values of `profile`, with `drops` flicked off them. With the "arc"
     /// style, the lit part grows from the bottom center along both sides in proportion to the
     /// level, and the optional peak shows a small peak-hold mark.
     ///
@@ -963,16 +963,16 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         peak: Option<f64>,
 
-        /// Width of the glow along the window outline, as values between 0 and 1 for equal
-        /// stretches of it, starting at the bottom center and going clockwise.
+        /// Paint along the window outline, as values between 0 and 1 for equal stretches of it,
+        /// starting at the bottom center and going clockwise.
         ///
-        /// The glow is interpolated smoothly between the values. If empty, the glow follows the
-        /// level evenly.
+        /// Each of the 24 strokes takes the value at its place, and a value that jumps brings down
+        /// a new stroke. If empty, all strokes follow the level.
         #[cfg_attr(feature = "clap", arg(skip))]
         #[serde(default)]
         profile: Vec<f64>,
 
-        /// Ink drops flying off the window outline.
+        /// Drops of paint flying off the window outline.
         #[cfg_attr(feature = "clap", arg(skip))]
         #[serde(default)]
         drops: Vec<BorderDrop>,
@@ -990,9 +990,9 @@ pub enum Action {
     },
 }
 
-/// An ink drop pinching off a window's level meter and flying away.
+/// A drop of paint flicked off a window's level meter.
 ///
-/// While `neck` is above 0, a neck of ink joins the drop to the outline at `base`, thinner the
+/// While `neck` is above 0, its tail joins the drop to the outline at `base`, thinner the
 /// lower `neck` is; at 0 the drop has snapped off and flies on its own.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
