@@ -160,6 +160,11 @@ impl OilThrottle {
         self.pending.set(false);
     }
 
+    /// Notes that the last result is still right.
+    pub fn up_to_date(&self) {
+        self.pending.set(false);
+    }
+
     pub fn skipped(&self, next_recompute: Instant) {
         self.pending.set(true);
         request_frame(next_recompute);

@@ -153,6 +153,7 @@ use crate::protocols::output_management::OutputManagementManagerState;
 use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManagerState};
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
 use crate::render_helpers::background_effect::sketch_look;
+use crate::render_helpers::behind;
 use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::canvas_relief::{CanvasRelief, Relief};
 use crate::render_helpers::damage::ExtraDamageElement;
@@ -4526,7 +4527,9 @@ impl Niri {
         let state = self.output_state.get(output).unwrap();
         let output_scale = Scale::from(output.current_scale().fractional_scale());
         light::put_out();
+        behind::clear();
         let push = &mut move |elem: OutputRenderElements<R>| {
+            behind::add(&elem, output_scale);
             if Element::is_framebuffer_effect(&elem) {
                 light::add_effect(elem.geometry(output_scale));
             }

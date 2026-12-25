@@ -15,12 +15,13 @@ use smithay::backend::renderer::{
 };
 use smithay::gpu_span_location;
 use smithay::utils::user_data::UserDataMap;
-use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
+use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Size, Transform};
 
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::background_effect::{
     bind_beside, bind_mask, unbind_mask, EffectAppearance, EffectMask, RenderParams,
 };
+use crate::render_helpers::behind::{self, Scene};
 use crate::render_helpers::blur::{Blur, BlurOptions};
 use crate::render_helpers::light::{self, parts, InFront, Material};
 use crate::render_helpers::oil::{Oil, OilOptions, OilThrottleFrame};
@@ -69,11 +70,23 @@ struct Inner {
     /// Whether `intermediate` was last shown scaled to a different size, e.g. while the overview
     /// zooms.
     intermediate_scaled: bool,
+    /// What `intermediate` was computed from.
+    painted: Option<Painted>,
     /// The previous result fading out after a recompute replaced a scaled one, and when the fade
     /// started, so that the switch to the fresh result isn't a visible jump.
     fading_out: Option<(GlesTexture, Instant)>,
     /// Reusable storage for subregion-filtered damage rects.
     subregion_damage: Vec<Rectangle<i32, Physical>>,
+}
+
+/// Everything that the result of an effect depends on.
+#[derive(Debug, PartialEq)]
+struct Painted {
+    behind: Scene,
+    dst: Rectangle<i32, Physical>,
+    size: Size<i32, Buffer>,
+    blur_options: Option<BlurOptions>,
+    oil_options: Option<OilOptions>,
 }
 
 impl FramebufferEffect {
@@ -294,6 +307,25 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
 
             let size = size.to_logical(1).to_buffer(1, Transform::Normal);
 
+            // Keep the previous result if it would come out the same.
+            let painted = behind::take(&self.id).map(|behind| Painted {
+                behind,
+                dst,
+                size,
+                blur_options: self.blur_options,
+                oil_options: self.oil_options,
+            });
+            if painted.is_some()
+                && painted == inner.painted
+                && inner.intermediate.is_some()
+                && !inner.intermediate_scaled
+            {
+                if let Some(throttle) = &self.oil_throttle {
+                    throttle.throttle.up_to_date();
+                }
+                return Ok(());
+            }
+
             // If the oil recompute is throttled, keep showing the previous result, as long as it
             // still fits.
             if let Some(throttle) = &self.oil_throttle {
@@ -315,6 +347,8 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                     return Ok(());
                 }
             }
+            inner.painted = None;
+
             // Crossfade from a result that was shown scaled into the fresh one.
             let previous = inner.intermediate.take();
             if std::mem::take(&mut inner.intermediate_scaled) && self.oil_options.is_some() {
@@ -424,6 +458,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             // If no filter is on, use the unfiltered texture.
             if self.oil_options.is_none() && self.blur_options.is_none() {
                 inner.intermediate = Some(framebuffer.clone());
+                inner.painted = painted;
                 return Ok(());
             }
 
@@ -450,6 +485,10 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
                         warn!("error rendering blur: {err:?}");
                     }
                 }
+            }
+
+            if inner.intermediate.is_some() {
+                inner.painted = painted;
             }
 
             Ok(())
@@ -780,6 +819,7 @@ impl Inner {
             oil: Oil::new(renderer),
             intermediate: None,
             intermediate_scaled: false,
+            painted: None,
             fading_out: None,
             subregion_damage: Vec::new(),
         }

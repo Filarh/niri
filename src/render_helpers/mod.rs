@@ -27,6 +27,7 @@ use crate::render_helpers::renderer::AsGlesRenderer;
 use crate::render_helpers::xray::Xray;
 
 pub mod background_effect;
+pub mod behind;
 pub mod blur;
 pub mod border;
 pub mod canvas_relief;
