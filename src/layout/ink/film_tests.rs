@@ -30,6 +30,7 @@ fn gush(x: f64, y: f64, speed: f64) -> Pour {
 fn advance(film: &mut Film, steps: usize, grooves: Option<&Grooves>) {
     for _ in 0..steps {
         film.advance(DT, size(), grooves.map(|grooves| (grooves, 1.)));
+        check_wet(film);
     }
 }
 
@@ -44,11 +45,32 @@ fn between_two_windows_paint_runs_along_the_gap() {
         let poured = film.sum();
         advance(&mut film, 4, None);
         // It goes up and down there, and none gets lost.
-        let y = film.wet.unwrap().y;
+        let (x, y) = wet(&film);
         assert!(y.0 < 34 && y.1 > 46, "{y:?}");
         assert!(film.sum() > poured * 0.8);
-        assert!(film.wet.unwrap().x.1 as f64 * CELL < 600. + gap + 2. * CELL);
+        assert!(x.1 as f64 * CELL < 600. + gap + 2. * CELL);
     }
+}
+
+/// First and last column and row with paint.
+fn wet(film: &Film) -> ((usize, usize), (usize, usize)) {
+    let ends = |of: &dyn Fn(usize) -> usize| {
+        let all = film.wet.iter().map(|i| of(*i));
+        (all.clone().min().unwrap(), all.max().unwrap())
+    };
+    (ends(&|i| i % film.columns), ends(&|i| i / film.columns))
+}
+
+/// The list of wet cells is all of them, each once.
+fn check_wet(film: &Film) {
+    let mut listed = film.wet.clone();
+    listed.sort_unstable();
+    let cells = film.cells.iter().enumerate();
+    let wet: Vec<_> = cells
+        .filter(|(_, cell)| cell.is_wet())
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(listed, wet);
 }
 
 /// Strokes that rise as told, on a grid of 150 by 80.
@@ -64,9 +86,8 @@ fn paint_is_only_moved_and_keeps_its_color() {
     let mut film = film(&[]);
     film.pour(&gush(400., 320., 300.));
     let before = film.sum();
-    let span = film.wet.unwrap();
-    film.push(0.01, span);
-    film.run(0.01, span);
+    film.push(0.01);
+    film.run(0.01);
     assert!((film.sum() - before).abs() < before * 1e-4);
     for cell in film.cells.iter().filter(|cell| cell.is_wet()) {
         assert!((cell.pitch / cell.thickness - 0.25).abs() < 1e-3);
@@ -100,8 +121,8 @@ fn paint_that_drains_runs_off_the_canvas() {
             ..gush(400., 320., 300.)
         });
         let mut farthest = 0;
-        while let Some(wet) = film.wet {
-            farthest = farthest.max(wet.x.1);
+        while !film.is_empty() {
+            farthest = farthest.max(wet(&film).0 .1);
             advance(&mut film, 1, None);
         }
         farthest
@@ -188,4 +209,14 @@ fn the_pointer_drags_only_what_is_near() {
     let speed = |x: usize| film.cells[40 * film.columns + x].velocity()[0];
     assert!(speed(25) > 20.);
     assert_eq!(speed(112), 0.);
+}
+
+#[test]
+fn after_a_long_pause_everything_is_dry_at_once() {
+    let mut film = film(&[]);
+    let long = std::time::Duration::MAX.as_secs_f64();
+    film.advance(long, size(), None);
+    film.pour(&gush(400., 320., 600.));
+    film.advance(long, size(), None);
+    assert!(film.is_empty());
 }
