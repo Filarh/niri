@@ -13,10 +13,13 @@ varying vec2 niri_v_coords;
 
 // The paint: color times thickness, and thickness.
 uniform sampler2D ink;
-uniform mat3 input_to_canvas;
 uniform vec2 canvas_size;
+// One texel of it, relative to its size.
+uniform vec2 texel;
 // Thickness below which it doesn't cover the canvas.
 uniform float thin;
+// How far paint creeps along the grain of the canvas at most.
+uniform float creep;
 
 float niri_noise(vec2 p);
 vec4 niri_canvas_light(vec4 color, vec2 slope, float limit);
@@ -24,25 +27,24 @@ float niri_light_falloff();
 vec4 niri_light_paint(vec4 color, vec2 slope, float falloff);
 
 void main() {
-    vec2 p = (input_to_canvas * vec3(niri_v_coords, 1.0)).xy;
+    vec2 p = niri_v_coords * canvas_size;
 
     // One pixel of the framebuffer on the canvas; the two can be turned differently.
     mat2 pixel = mat2(dFdx(p), dFdy(p));
 
     gl_FragColor = vec4(0.0);
-    vec2 texel = 2.0 / canvas_size;
-    vec2 uv = p / canvas_size;
-    // Most of the canvas has no paint anywhere near.
-    if (texture2D(ink, uv).a + texture2D(ink, uv + texel * 5.0).a + texture2D(ink, uv - texel * 5.0).a <= 0.0)
-        return;
 
     // The canvas isn't smooth: paint creeps along its grain.
-    vec2 creep = vec2(niri_noise(p / 34.0), niri_noise(p / 34.0 + 71.0)) - 0.5;
+    vec2 broad = vec2(niri_noise(p / 34.0), niri_noise(p / 34.0 + 71.0)) - 0.5;
     vec2 grain = vec2(niri_noise(p / 9.0 + 13.0), niri_noise(p / 9.0 + 37.0)) - 0.5;
-    uv += (creep * 16.0 + grain * 3.5) / canvas_size;
+    // The factors add up to the 2 that turn half a unit of noise into all of `creep`.
+    vec2 uv = (p + (broad * 1.64 + grain * 0.36) * creep) / canvas_size;
 
     vec4 paint = texture2D(ink, uv);
     float h = paint.a;
+    // Most of the canvas has no paint.
+    if (h <= 0.0)
+        return;
     float right = texture2D(ink, uv + vec2(texel.x, 0.0)).a;
     float below = texture2D(ink, uv + vec2(0.0, texel.y)).a;
     vec2 slope = vec2(right - h, below - h);

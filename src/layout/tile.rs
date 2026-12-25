@@ -10,7 +10,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
-use super::ink::{Player, Source};
+use super::ink::{Player, Sound, Source};
 use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
 use super::shadow::Shadow;
 use super::{
@@ -53,7 +53,7 @@ pub struct Tile<W: LayoutElement> {
     /// The shadow around the window.
     shadow: Shadow,
 
-    /// The level meter around the window.
+    /// What the window spills on the canvas behind it when it makes sound.
     ink_source: Source,
 
     /// This tile's current sizing mode.
@@ -583,8 +583,11 @@ impl<W: LayoutElement> Tile<W> {
             source: &mut self.ink_source,
             geometry: Rectangle::new(location, size),
             edge: f64::from(edge),
-            level: self.window.border_level(),
-            profile: self.window.border_level_profile(),
+            sound: Sound {
+                serial: self.window.border_level_serial(),
+                level: self.window.border_level(),
+                profile: self.window.border_level_profile(),
+            },
         }
     }
 

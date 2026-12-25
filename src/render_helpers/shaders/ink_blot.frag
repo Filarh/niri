@@ -19,10 +19,11 @@ void main() {
     // Little drops are held round by their surface.
     float edge = 1.07 + 0.9 * (lobes - 0.5) * v_paint.z;
 
-    // Flat in the middle, like a drop that spreads, and nothing at 1.6: see REACH in pool.rs.
+    // Flat in the middle, like a drop that spreads. The edge is at 1.52 at most: see REACH in
+    // pool.rs.
     float d = r / edge;
     float body = max(1.0 - d * d, 0.0);
-    float thickness = v_paint.x * body * (2.0 - body) * step(r, 1.6);
+    float thickness = v_paint.x * body * (2.0 - body);
 
     gl_FragColor = vec4(v_color * thickness, thickness);
 }

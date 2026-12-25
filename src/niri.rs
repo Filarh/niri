@@ -366,8 +366,6 @@ pub struct Niri {
     pub pointer_contents: PointContents,
     pub pointer_visibility: PointerVisibility,
     pub pointer_inactivity_timer: Option<RegistrationToken>,
-    /// Timer for a frame where rate-limited oil effects catch up with their contents.
-    pub oil_catch_up_timer: Option<(RegistrationToken, Instant)>,
     /// Whether the pointer inactivity timer got reset this event loop iteration.
     ///
     /// Used for limiting the reset to once per iteration, so that it's not spammed with high
@@ -499,6 +497,8 @@ pub struct OutputState {
     pub lock_surface: Option<LockSurface>,
     pub lock_color_buffer: SolidColorBuffer,
     screen_transition: Option<ScreenTransition>,
+    /// Timer for a frame that something with a limited rate asked for.
+    paced_frame_timer: Option<(RegistrationToken, Instant)>,
     /// Damage tracker used for the debug damage visualization.
     pub debug_damage_tracker: OutputDamageTracker,
 }
@@ -2838,7 +2838,6 @@ impl Niri {
             pointer_contents: PointContents::default(),
             pointer_visibility: PointerVisibility::Visible,
             pointer_inactivity_timer: None,
-            oil_catch_up_timer: None,
             pointer_inactivity_timer_got_reset: false,
             notified_activity_this_iteration: false,
             pointer_inside_hot_corner: false,
@@ -3140,6 +3139,7 @@ impl Niri {
             lock_surface: None,
             lock_color_buffer: SolidColorBuffer::new(size, CLEAR_COLOR_LOCKED),
             screen_transition: None,
+            paced_frame_timer: None,
             debug_damage_tracker: OutputDamageTracker::from_output(&output),
         };
         let rv = self.output_state.insert(output.clone(), state);
@@ -3174,6 +3174,9 @@ impl Niri {
         self.gamma_control_manager_state.output_removed(output);
 
         let state = self.output_state.remove(output).unwrap();
+        if let Some((token, _)) = state.paced_frame_timer {
+            self.event_loop.remove(token);
+        }
 
         match state.redraw_state {
             RedrawState::Idle => (),
@@ -3921,12 +3924,12 @@ impl Niri {
         state.lock_surface.as_ref().map(|s| s.wl_surface()).cloned()
     }
 
-    /// Schedules an immediate redraw on all outputs if one is not already scheduled.
-    /// Schedules a redraw at `deadline` for rate-limited oil effects to catch up.
+    /// Schedules a redraw at `deadline` for what has a limited rate to catch up.
     ///
     /// Unlike an ongoing animation, this doesn't keep redrawing every frame in between.
-    fn schedule_oil_catch_up(&mut self, deadline: Instant) {
-        if let Some((token, current)) = self.oil_catch_up_timer {
+    fn schedule_paced_frame(&mut self, output: &Output, deadline: Instant) {
+        let state = self.output_state.get_mut(output).unwrap();
+        if let Some((token, current)) = state.paced_frame_timer {
             if current <= deadline {
                 return;
             }
@@ -3934,17 +3937,21 @@ impl Niri {
         }
 
         let timer = Timer::from_deadline(deadline);
+        let of = output.clone();
         let token = self
             .event_loop
-            .insert_source(timer, |_, _, state| {
-                state.niri.oil_catch_up_timer = None;
-                state.niri.queue_redraw_all();
+            .insert_source(timer, move |_, _, state| {
+                if let Some(output_state) = state.niri.output_state.get_mut(&of) {
+                    output_state.paced_frame_timer = None;
+                    state.niri.queue_redraw(&of);
+                }
                 TimeoutAction::Drop
             })
             .unwrap();
-        self.oil_catch_up_timer = Some((token, deadline));
+        state.paced_frame_timer = Some((token, deadline));
     }
 
+    /// Schedules an immediate redraw on all outputs if one is not already scheduled.
     pub fn queue_redraw_all(&mut self) {
         for state in self.output_state.values_mut() {
             state.redraw_state = mem::take(&mut state.redraw_state).queue_redraw();
@@ -5011,6 +5018,9 @@ impl Niri {
         self.clock.set_unadjusted(target_presentation_time);
 
         self.update_render_elements(Some(output));
+        if !self.is_locked() && !self.screenshot_ui.is_open() {
+            self.layout.update_ink(output);
+        }
 
         let mut res = RenderResult::Skipped;
         if self.monitors_active {
@@ -5049,9 +5059,9 @@ impl Niri {
             self.update_pointer_light(output);
             res = backend.render(self, output, target_presentation_time);
 
-            // Schedule a frame for a rate-limited oil effect to catch up with its contents.
+            // Schedule a frame for what has a limited rate to catch up.
             if let Some(deadline) = crate::render_helpers::pace::take_requested_frame() {
-                self.schedule_oil_catch_up(deadline);
+                self.schedule_paced_frame(output, deadline);
             }
         }
 

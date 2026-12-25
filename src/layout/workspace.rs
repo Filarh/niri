@@ -38,6 +38,7 @@ use crate::render_helpers::xray::{Xray, XrayPos};
 use crate::render_helpers::RenderCtx;
 use crate::utils::id::IdCounter;
 use crate::utils::transaction::{Transaction, TransactionBlocker};
+use crate::utils::visible::Visible;
 use crate::utils::{
     ensure_min_max_size, ensure_min_max_size_maybe_zero, output_size, send_scale_transform,
     ResizeEdge,
@@ -398,14 +399,18 @@ impl<W: LayoutElement> Workspace<W> {
             self.scale.fractional_scale(),
             1.,
         );
+    }
 
+    /// Advances the wet paint behind the windows.
+    pub fn update_ink(&mut self) {
         let floating_visible = self.is_floating_visible();
         let scrolling = self.scrolling.tiles_with_render_positions_mut(false);
         let floating = self.floating.tiles_with_render_positions_mut(false);
         let mut players: Vec<_> = floating
-            .filter(|_| floating_visible)
+            .map(|(tile, pos)| (tile, pos, floating_visible))
             .chain(scrolling)
-            .map(|(tile, pos)| tile.ink_player(pos))
+            .filter(|(_, _, visible)| *visible)
+            .map(|(tile, pos, _)| tile.ink_player(pos))
             .collect();
         self.ink.update(
             &self.options.layout.level_meter,
@@ -420,15 +425,20 @@ impl<W: LayoutElement> Workspace<W> {
         self.ink.stir(from, to);
     }
 
-    /// Whether any part of a window can be seen while this workspace is on the screen.
-    pub fn is_in_view(&self, is_window: impl Fn(&W) -> bool) -> bool {
+    /// Whether the level of a window can be seen while this workspace is on the screen.
+    pub fn shows_level(&self, is_window: impl Fn(&W) -> bool) -> bool {
         let view = Rectangle::from_size(self.view_size);
-        self.tiles_with_render_positions()
-            .any(|(tile, pos, visible)| {
-                visible
-                    && is_window(tile.window())
-                    && Rectangle::new(pos, tile.animated_tile_size()).overlaps(view)
-            })
+        let visible = || {
+            self.tiles_with_render_positions()
+                .filter(|(_, _, visible)| *visible)
+                .map(|(tile, pos, _)| (tile, Rectangle::new(pos, tile.animated_tile_size())))
+        };
+        if !visible().any(|(tile, geo)| is_window(tile.window()) && geo.overlaps(view)) {
+            return false;
+        }
+        // The meter paints the canvas, and without it the window has a tint.
+        self.options.layout.level_meter.off
+            || !Visible::new(view, visible().map(|(_, geo)| geo)).is_empty()
     }
 
     pub fn update_config(&mut self, base_options: Rc<Options>) {
@@ -1639,6 +1649,7 @@ impl<W: LayoutElement> Workspace<W> {
         round: bool,
     ) -> impl Iterator<Item = (&mut Tile<W>, Point<f64, Logical>)> {
         let scrolling = self.scrolling.tiles_with_render_positions_mut(round);
+        let scrolling = scrolling.map(|(tile, pos, _)| (tile, pos));
         let floating = self.floating.tiles_with_render_positions_mut(round);
         floating.chain(scrolling)
     }
@@ -1704,9 +1715,11 @@ impl<W: LayoutElement> Workspace<W> {
         renderer: &mut R,
         push: &mut dyn FnMut(WorkspaceRenderElement<R>),
     ) {
+        let meter = &self.options.layout.level_meter;
         let scale = self.scale.fractional_scale();
-        self.ink
-            .render(renderer, scale, &mut |elem| push(elem.into()));
+        if let Some(elem) = self.ink.render(meter, renderer, self.view_size, scale) {
+            push(elem.into());
+        }
     }
 
     pub fn render_shadow<R: NiriRenderer>(

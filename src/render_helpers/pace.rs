@@ -22,7 +22,7 @@ pub fn take_requested_frame() -> Option<Instant> {
 }
 
 /// Shortest time between two steps; leaves some room for frames not being evenly spaced.
-fn interval(max_fps: u8) -> Duration {
+pub fn interval(max_fps: u8) -> Duration {
     match max_fps {
         0 => Duration::ZERO,
         fps => Duration::from_secs(1).mul_f64(0.9) / u32::from(fps),

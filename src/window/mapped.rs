@@ -91,8 +91,11 @@ pub struct Mapped {
     /// Level in [0, 1] set through IPC, shown on the border and focus ring.
     border_level: f32,
 
-    /// Glow width profile along the outline set through IPC, shown by the level meter.
+    /// Levels along the outline set through IPC, shown by the level meter.
     border_level_profile: Vec<f32>,
+
+    /// Counts how many times the level was set.
+    border_level_serial: u32,
 
     /// Whether this window has the keyboard focus.
     is_focused: bool,
@@ -297,6 +300,7 @@ impl Mapped {
             is_urgent: false,
             border_level: 0.,
             border_level_profile: Vec::new(),
+            border_level_serial: 0,
             is_focused: false,
             is_active_in_column: true,
             is_floating: false,
@@ -631,6 +635,7 @@ impl Mapped {
         let level = level.clamp(0., 1.);
         let changed = self.border_level != level || self.border_level_profile != profile;
         self.border_level = level;
+        self.border_level_serial = self.border_level_serial.wrapping_add(1);
         self.border_level_profile.clear();
         self.border_level_profile.extend_from_slice(profile);
         changed
@@ -1019,6 +1024,10 @@ impl LayoutElement for Mapped {
 
     fn border_level(&self) -> f32 {
         self.border_level
+    }
+
+    fn border_level_serial(&self) -> u32 {
+        self.border_level_serial
     }
 
     fn border_level_profile(&self) -> &[f32] {

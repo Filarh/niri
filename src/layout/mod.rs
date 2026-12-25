@@ -261,6 +261,11 @@ pub trait LayoutElement {
     /// border and focus ring blend towards their level color).
     fn border_level(&self) -> f32;
 
+    /// Changes every time that the level or its profile are set, even to the same values.
+    fn border_level_serial(&self) -> u32 {
+        0
+    }
+
     /// Level of equal stretches of the outline, in [0, 1], shown by the level meter.
     fn border_level_profile(&self) -> &[f32] {
         &[]
@@ -1742,16 +1747,33 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// The output where some part of a window can be seen, if any.
+    /// The output where the level of a window can be seen, if any.
     ///
-    /// What only changes the looks of a window doesn't need a redraw while it can't be seen.
-    pub fn output_showing(&self, is_window: impl Fn(&W) -> bool) -> Option<&Output> {
+    /// It doesn't need a redraw when its level changes otherwise.
+    pub fn output_showing_level(&self, is_window: impl Fn(&W) -> bool) -> Option<&Output> {
+        if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
+            if is_window(move_.tile.window()) {
+                // It's not on any canvas, so there's only the tint.
+                let tinted = self.options.layout.level_meter.off;
+                return tinted.then_some(&move_.output);
+            }
+        }
+
         self.monitors()
             .find(|mon| {
                 mon.workspaces_with_render_geo()
-                    .any(|(ws, _)| ws.is_in_view(&is_window))
+                    .any(|(ws, _)| ws.shows_level(&is_window))
             })
             .map(|mon| &mon.output)
+    }
+
+    /// Advances the wet paint on an output; call once per frame, when the canvas is on the screen.
+    pub fn update_ink(&mut self, output: &Output) {
+        if let Some(mon) = self.monitor_for_output_mut(output) {
+            for (ws, _) in mon.workspaces_with_render_geo_mut(true) {
+                ws.update_ink();
+            }
+        }
     }
 
     /// Drags the wet paint on an output along with the pointer.

@@ -77,6 +77,17 @@ impl Palette {
     }
 }
 
+/// The latest values of a window.
+#[derive(Debug, Clone, Copy)]
+pub struct Sound<'a> {
+    /// Different for all values received.
+    pub serial: u32,
+    pub level: f32,
+    /// Values in [0, 1] of equal stretches of the outline, see [`on_outline()`]. Without them, all
+    /// of it follows `level`.
+    pub profile: &'a [f32],
+}
+
 /// Everything that a source spills into.
 pub struct Spill<'a> {
     pub pool: &'a mut Pool,
@@ -89,26 +100,38 @@ pub struct Spill<'a> {
 /// The sound of one window.
 #[derive(Debug, Default)]
 pub struct Source {
+    /// Serial of the last values that were taken.
+    heard: u32,
     beats: [Beat; STRETCHES],
     /// Paint that has gathered in every stretch, up to one spill.
     gathered: [f32; STRETCHES],
 }
 
 impl Source {
+    /// Whether there are values that weren't taken yet.
+    ///
+    /// Paint only comes out with new ones: if whatever sends them is gone, the paint dries.
+    pub fn has_news(&self, serial: u32) -> bool {
+        self.heard != serial
+    }
+
     /// Spills what the sound of the last `dt` seconds brings out from under a window at `window`.
     ///
-    /// `profile` has the values in [0, 1] of equal stretches of the outline, see [`on_outline()`];
-    /// without it, all of them follow `level`.
+    /// Nothing comes out if `sound` was already taken.
     pub fn spill(
         &mut self,
         dt: f64,
         window: Rectangle<f64, Logical>,
-        level: f32,
-        profile: &[f32],
+        sound: Sound,
         to: &mut Spill,
     ) {
+        if !self.has_news(sound.serial) {
+            return;
+        }
+        self.heard = sound.serial;
+
         for i in 0..STRETCHES {
-            let value = profile_at(profile, i).unwrap_or(level);
+            let value = profile_at(sound.profile, i).unwrap_or(sound.level);
             let rise = self.beats[i].advance(value);
             self.gathered[i] += value * value * SEEP * dt as f32;
 
@@ -267,14 +290,23 @@ mod tests {
     fn play(source: &mut Source, canvas: &Visible, levels: &[f32]) -> Pool {
         let mut pool = Pool::default();
         let mut rng = Rng::with_seed(1);
-        for level in levels {
+        for (i, level) in levels.iter().enumerate() {
             let mut to = Spill {
                 pool: &mut pool,
                 rng: &mut rng,
                 canvas,
                 palette: palette(),
             };
-            source.spill(1. / 30., window(), *level, &[], &mut to);
+            let sound = Sound {
+                serial: i as u32 + 1,
+                level: *level,
+                profile: &[],
+            };
+            source.spill(1. / 30., window(), sound, &mut to);
+            // The same values again bring out nothing more.
+            let blots = to.pool.blots().len();
+            source.spill(1000., window(), sound, &mut to);
+            assert_eq!(to.pool.blots().len(), blots);
         }
         pool
     }

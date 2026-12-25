@@ -1453,9 +1453,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         window: &W::Id,
         blocker: TransactionBlocker,
     ) {
-        let (tile, mut tile_pos) = self
+        let (tile, mut tile_pos, _) = self
             .tiles_with_render_positions_mut(false)
-            .find(|(tile, _)| tile.window().id() == window)
+            .find(|(tile, _, _)| tile.window().id() == window)
             .unwrap();
 
         let Some(snapshot) = tile.take_unmap_snapshot() else {
@@ -2399,7 +2399,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     pub fn tiles_with_render_positions_mut(
         &mut self,
         round: bool,
-    ) -> impl Iterator<Item = (&mut Tile<W>, Point<f64, Logical>)> {
+    ) -> impl Iterator<Item = (&mut Tile<W>, Point<f64, Logical>, bool)> {
         let scale = self.scale;
         let view_off = Point::from((-self.view_pos(), 0.));
         self.columns_in_render_order_mut()
@@ -2407,14 +2407,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 let col_off = Point::from((col_x, 0.));
                 let col_render_off = col.render_offset();
                 col.tiles_in_render_order_mut()
-                    .map(move |(tile, tile_off)| {
+                    .map(move |(tile, tile_off, visible)| {
                         let mut pos =
                             view_off + col_off + col_render_off + tile_off + tile.render_offset();
                         // Round to physical pixels.
                         if round {
                             pos = pos.to_physical_precise_round(scale).to_logical(scale);
                         }
-                        (tile, pos)
+                        (tile, pos, visible)
                     })
             })
     }
@@ -5294,14 +5294,19 @@ impl<W: LayoutElement> Column<W> {
 
     fn tiles_in_render_order_mut(
         &mut self,
-    ) -> impl Iterator<Item = (&mut Tile<W>, Point<f64, Logical>)> + '_ {
+    ) -> impl Iterator<Item = (&mut Tile<W>, Point<f64, Logical>, bool)> + '_ {
         let offsets = self.tile_offsets_in_render_order(self.data.iter().copied());
+        let rest_visible = self.display_mode != ColumnDisplay::Tabbed;
 
         let (first, rest) = self.tiles.split_at_mut(self.active_tile_idx);
         let (active, rest) = rest.split_at_mut(1);
 
-        let tiles = active.iter_mut().chain(first).chain(rest);
-        zip(tiles, offsets)
+        let active = active.iter_mut().map(|tile| (tile, true));
+        let rest = first.iter_mut().chain(rest);
+        let rest = rest.map(move |tile| (tile, rest_visible));
+
+        let tiles = active.chain(rest);
+        zip(tiles, offsets).map(|((tile, visible), pos)| (tile, pos, visible))
     }
 
     fn tab_indicator_area(&self) -> Rectangle<f64, Logical> {

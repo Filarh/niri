@@ -13,15 +13,15 @@ use fastrand::Rng;
 use niri_config::LevelMeter;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use self::pool::{Pool, THIN};
-pub use self::source::Source;
+use self::pool::{Pool, CREEP, THIN};
 use self::source::{Palette, Spill};
-use crate::render_helpers::ink::{InkCanvas, InkRenderElement, Stamp};
-use crate::render_helpers::pace::Pace;
+pub use self::source::{Sound, Source};
+use crate::render_helpers::ink::{InkCanvas, InkRenderElement, Look, Stamp};
+use crate::render_helpers::pace::{interval, Pace};
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::utils::visible::Visible;
 
-/// Longest step; after a longer pause the paint has dried unseen.
+/// Longest step, unless the pace is slower; after a longer pause the paint has dried unseen.
 const MAX_STEP: Duration = Duration::from_millis(250);
 
 /// A window as seen by the paint below it.
@@ -30,8 +30,7 @@ pub struct Player<'a> {
     pub geometry: Rectangle<f64, Logical>,
     /// How far in from its edges the window lets the canvas through.
     pub edge: f64,
-    pub level: f32,
-    pub profile: &'a [f32],
+    pub sound: Sound<'a>,
 }
 
 #[derive(Debug)]
@@ -71,7 +70,10 @@ impl Ink {
         view: Size<f64, Logical>,
         players: &mut [Player],
     ) {
-        let playing = !config.off && players.iter().any(|player| player.level > 0.);
+        let playing = !config.off
+            && players
+                .iter()
+                .any(|player| player.source.has_news(player.sound.serial));
         if !playing && self.pool.is_empty() {
             return;
         }
@@ -79,13 +81,14 @@ impl Ink {
         let Some(step) = self.pace.step(now, config.max_fps) else {
             return;
         };
-        let dt = if step > MAX_STEP {
+        let dt = if step > MAX_STEP.max(interval(config.max_fps) * 2) {
             self.pool.clear();
             0.
         } else {
             step.as_secs_f64()
         };
 
+        let was_empty = self.pool.is_empty();
         let view = Rectangle::from_size(view);
         let canvas = Visible::new(view, players.iter().map(|player| player.geometry));
         self.shown = Visible::new(view, players.iter().filter_map(Player::cover));
@@ -105,15 +108,15 @@ impl Ink {
                 },
             };
             for player in players.iter_mut() {
-                let (window, level) = (player.geometry, player.level);
-                player
-                    .source
-                    .spill(dt, window, level, player.profile, &mut to);
+                let (window, sound) = (player.geometry, player.sound);
+                player.source.spill(dt, window, sound, &mut to);
             }
         }
 
         if !self.pool.is_empty() {
             self.pace.request_next(config.max_fps);
+        } else if was_empty {
+            return;
         }
 
         let blots = self.pool.blots();
@@ -129,20 +132,26 @@ impl Ink {
             seed: blot.seed,
             uneven: blot.uneven(),
         });
-        self.canvas.get_mut().update(view.size, THIN, parts, stamps);
+        let look = Look {
+            thin: THIN,
+            creep: CREEP as f32,
+        };
+        self.canvas.get_mut().update(view.size, look, parts, stamps);
     }
 
     pub fn render(
         &self,
+        config: &LevelMeter,
         renderer: &mut impl NiriRenderer,
+        view: Size<f64, Logical>,
         scale: f64,
-        push: &mut dyn FnMut(InkRenderElement),
-    ) {
-        if self.pool.is_empty() {
-            return;
+    ) -> Option<InkRenderElement> {
+        // The element stays while there can be paint, see [`InkRenderElement`].
+        if config.off && self.pool.is_empty() {
+            return None;
         }
         let renderer = renderer.as_gles_renderer();
-        self.canvas.borrow_mut().render(renderer, scale, push);
+        Some(self.canvas.borrow_mut().render(renderer, view, scale))
     }
 }
 
@@ -165,8 +174,11 @@ mod tests {
             source: &mut source,
             geometry: window,
             edge: 10.,
-            level,
-            profile: &[],
+            sound: Sound {
+                serial: now as u32 + 1,
+                level,
+                profile: &[],
+            },
         }];
         let view = Size::from((1000., 600.));
         let now = Duration::from_millis(1000 + now);
@@ -198,6 +210,30 @@ mod tests {
         play(&mut ink, 4040, 0.9, window);
         assert!(!ink.pool.is_empty());
         play(&mut ink, 60_000, 0., window);
+        assert!(ink.pool.is_empty());
+    }
+
+    #[test]
+    fn a_level_that_got_stuck_runs_dry() {
+        let window = Rectangle::new(Point::from((300., 150.)), Size::from((400., 300.)));
+        let mut ink = Ink::new();
+        let mut source = Source::default();
+        for i in 0..200 {
+            let mut players = [Player {
+                source: &mut source,
+                geometry: window,
+                edge: 10.,
+                sound: Sound {
+                    serial: 1,
+                    level: 0.9,
+                    profile: &[],
+                },
+            }];
+            let now = Duration::from_millis(1000 + i * 40);
+            let view = Size::from((1000., 600.));
+            ink.update(&LevelMeter::default(), now, view, &mut players);
+            assert!(i > 0 || !ink.pool.is_empty());
+        }
         assert!(ink.pool.is_empty());
     }
 }

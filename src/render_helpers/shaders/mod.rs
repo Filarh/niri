@@ -98,9 +98,10 @@ impl Shaders {
                 include_str!("relief.frag")
             ),
             &with_light(&[
-                UniformName::new("input_to_canvas", UniformType::Matrix3x3),
                 UniformName::new("canvas_size", UniformType::_2f),
+                UniformName::new("texel", UniformType::_2f),
                 UniformName::new("thin", UniformType::_1f),
+                UniformName::new("creep", UniformType::_1f),
             ]),
             &["ink"],
         )

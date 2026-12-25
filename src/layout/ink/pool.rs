@@ -12,6 +12,9 @@ pub const THIN: f32 = 0.2;
 /// How far a blot reaches with its lobes, relative to its radius. Matches `ink_blot.frag`.
 pub const REACH: f64 = 1.6;
 
+/// How far paint creeps along the grain of the canvas, in logical pixels.
+pub const CREEP: f64 = 10.;
+
 /// Slows gliding paint down, per second.
 pub const DRAG: f64 = 3.2;
 /// Growth of the area of a blot per second, relative to its first area.
@@ -89,7 +92,7 @@ impl Blot {
 
     /// Everything that it can touch.
     pub fn area(&self) -> Rectangle<f64, Logical> {
-        let reach = self.radius * REACH * self.stretch();
+        let reach = self.radius * REACH * self.stretch() + CREEP;
         Rectangle::new(
             self.pos - Point::from((reach, reach)),
             Size::from((reach, reach)).upscale(2.),
