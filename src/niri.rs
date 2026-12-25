@@ -1490,8 +1490,8 @@ impl State {
         let mut xwls_changed = false;
         let mut old_config = self.niri.config.borrow_mut();
 
-        // Reload the cursor.
-        if config.cursor != old_config.cursor {
+        // Reload the cursor, also when the theme got regenerated in place, e.g. with new colors.
+        if config.cursor != old_config.cursor || self.niri.cursor_manager.is_theme_outdated() {
             self.niri
                 .cursor_manager
                 .reload(&config.cursor.xcursor_theme, config.cursor.xcursor_size);
@@ -4008,6 +4008,7 @@ impl Niri {
             RenderCursor::Named {
                 icon,
                 scale,
+                pressed,
                 cursor,
             } => {
                 let (idx, frame) = cursor.frame(self.start_time.elapsed().as_millis() as u32);
@@ -4015,7 +4016,9 @@ impl Niri {
                 let pointer_pos =
                     (pointer_pos - hotspot.to_f64()).to_physical_precise_round(output_scale);
 
-                let texture = self.cursor_texture_cache.get(icon, scale, &cursor, idx);
+                let texture = self
+                    .cursor_texture_cache
+                    .get(icon, scale, pressed, &cursor, idx);
                 match MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
                     pointer_pos,
@@ -4045,6 +4048,22 @@ impl Niri {
                 Kind::ScanoutCandidate,
                 &mut |elem| push(elem.into()),
             );
+        }
+    }
+
+    /// Follows a pointer button being pressed, which some cursor themes show.
+    pub fn set_pointer_button_pressed(&mut self, button: u32, pressed: bool) {
+        let output = self.output_under_cursor();
+        let scale = output
+            .as_ref()
+            .map_or(1, |output| output.current_scale().integer_scale());
+        if self
+            .cursor_manager
+            .set_button_pressed(button, pressed, scale)
+        {
+            if let Some(output) = output {
+                self.queue_redraw(&output);
+            }
         }
     }
 

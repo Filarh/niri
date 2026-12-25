@@ -181,6 +181,11 @@ cursor {
 }
 ```
 
+Themes can have variants of cursors for when a mouse button is pressed.
+They are named like the cursor with a `_pressed` suffix: for example, `default_pressed`.
+
+A theme regenerated in place, for example with new colors, is loaded again on the next config reload.
+
 #### `hide-when-typing`
 
 <sup>Since: 0.1.10</sup>

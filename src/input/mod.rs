@@ -2786,6 +2786,10 @@ impl State {
 
         let mod_key = self.backend.mod_key(&self.niri.config.borrow());
 
+        // Before anything handles the event and returns: this follows the actual button.
+        self.niri
+            .set_pointer_button_pressed(button_code, button_state == ButtonState::Pressed);
+
         // Ignore release events for mouse clicks that triggered a bind.
         if self.niri.suppressed_buttons.remove(&button_code) {
             return;
