@@ -33,20 +33,27 @@ uniform float relief_on;
 uniform float relief_flip;
 
 float niri_noise(vec2 p);
+float niri_paint_height(vec3 rgb);
 vec4 niri_canvas_light(vec4 color, vec2 slope, float limit);
 float niri_light_falloff();
 vec4 niri_light_paint(vec4 color, vec2 slope, float falloff);
 
-// Lighter paint is thicker, as in clipped_surface.frag and heights.frag.
 float picture_height(vec2 p) {
     vec2 uv = p / canvas_size;
     uv.y = mix(uv.y, 1.0 - uv.y, relief_flip);
-    return dot(texture2D(relief, uv).rgb, vec3(0.299, 0.587, 0.114));
+    return niri_paint_height(texture2D(relief, uv).rgb);
 }
 
 // How thick the paint is, or was before it dried to a film.
 float ink_height(vec4 paint) {
     return paint.a * paint.a / max(paint.b, 0.00001);
+}
+
+// Part of the creep that follows the strokes.
+const float ALONG = 0.55;
+
+float paint_at(vec2 p) {
+    return texture2D(ink, p / canvas_size).a;
 }
 
 void main() {
@@ -57,9 +64,16 @@ void main() {
 
     gl_FragColor = vec4(0.0);
 
-    // Most of the canvas has no paint.
-    if (texture2D(ink, niri_v_coords).a <= 0.0 && texture2D(ink, (p + creep * 0.5) / canvas_size).a <= 0.0
-        && texture2D(ink, (p - creep * 0.5) / canvas_size).a <= 0.0)
+    // The canvas isn't smooth: paint creeps along its grain, and farther along its strokes. The
+    // factors add up to all of `creep` at most.
+    vec2 broad = vec2(niri_noise(p / 34.0), niri_noise(p / 34.0 + 71.0)) - 0.5;
+    vec2 grain = vec2(niri_noise(p / 9.0 + 13.0), niri_noise(p / 9.0 + 37.0)) - 0.5;
+    vec2 source = p + (broad * 0.8 + grain * 0.2) * creep;
+
+    // Most of the canvas has no paint, also not where the strokes can bring it from.
+    vec2 near = vec2(ALONG * 0.5 * creep, 0.0);
+    if (paint_at(source) + paint_at(source + near) + paint_at(source - near)
+        + paint_at(source + near.yx) + paint_at(source - near.yx) <= 0.0)
         return;
 
     // The strokes of the picture right here: how they rise, and how this place is compared to
@@ -81,12 +95,8 @@ void main() {
     float steepness = length(rise);
     vec2 along = steepness > 0.0 ? vec2(-rise.y, rise.x) / (steepness + 0.05) : vec2(0.0);
 
-    // The canvas isn't smooth: paint creeps along its grain, and farther along its strokes. The
-    // factors add up to all of `creep` at most.
-    vec2 broad = vec2(niri_noise(p / 34.0), niri_noise(p / 34.0 + 71.0)) - 0.5;
-    vec2 grain = vec2(niri_noise(p / 9.0 + 13.0), niri_noise(p / 9.0 + 37.0)) - 0.5;
     float finger = niri_noise(p / 15.0 + 91.0) - 0.5;
-    vec2 uv = (p + (broad * 0.8 + grain * 0.2 + along * finger * 0.55) * creep) / canvas_size;
+    vec2 uv = (source + along * finger * ALONG * creep) / canvas_size;
 
     vec4 paint = texture2D(ink, uv);
     if (paint.a <= 0.0)

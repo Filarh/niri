@@ -1032,7 +1032,15 @@ impl LayoutElement for Mapped {
     }
 
     fn opaque_areas(&self) -> Vec<Rectangle<f64, Logical>> {
-        opaque_areas(self.toplevel().wl_surface(), self.buf_loc().to_f64())
+        let content = self.buf_loc().to_f64();
+        let areas = opaque_areas(self.toplevel().wl_surface(), content);
+        // A header above the main surface becomes as translucent as that, see [`Header`].
+        let is_content = |area: &Rectangle<f64, Logical>| area.loc.y + area.size.h > content.y;
+        if areas.iter().any(is_content) {
+            areas
+        } else {
+            Vec::new()
+        }
     }
 
     fn border_level_serial(&self) -> u32 {

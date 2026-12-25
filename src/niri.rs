@@ -154,7 +154,7 @@ use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManag
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
 use crate::render_helpers::background_effect::sketch_look;
 use crate::render_helpers::blur::BlurOptions;
-use crate::render_helpers::canvas_relief::CanvasRelief;
+use crate::render_helpers::canvas_relief::{CanvasRelief, Relief};
 use crate::render_helpers::damage::ExtraDamageElement;
 use crate::render_helpers::debug::push_opaque_regions;
 use crate::render_helpers::framebuffer_effect::FramebufferEffectElement;
@@ -4858,27 +4858,31 @@ impl Niri {
     }
 
     fn update_ink(&mut self, backend: &mut Backend, output: &Output) {
-        // The picture on the canvas is what covers all of it, at the bottom.
-        let layer_map = layer_map_for_output(output);
-        let size = output_size(output).to_i32_round();
-        let picture = layer_map.layers_on(Layer::Background).find_map(|layer| {
-            let geo = layer_map.layer_geometry(layer)?;
-            let mapped = self.mapped_layer_surfaces.get(layer)?;
-            (geo == Rectangle::from_size(size)).then(|| (layer.wl_surface(), mapped.commits()))
-        });
-
-        let state = self.output_state.get_mut(output).unwrap();
-        let off = self.config.borrow().layout.level_meter.off;
-        let relief = backend
-            .with_primary_renderer(|renderer| {
-                let picture = picture.filter(|_| !off);
-                let relief = &mut state.canvas_relief;
-                relief
-                    .update(renderer, picture, get_monotonic_time())
-                    .cloned()
-            })
+        // Only paint has a use for the relief.
+        let relief = self
+            .layout
+            .has_wet_ink(output)
+            .then(|| self.find_canvas_relief(backend, output))
             .flatten();
         self.layout.update_ink(output, relief.as_ref());
+    }
+
+    fn find_canvas_relief(&mut self, backend: &mut Backend, output: &Output) -> Option<Relief> {
+        // The picture on the canvas is the topmost that covers all of it.
+        let layer_map = layer_map_for_output(output);
+        let canvas = Rectangle::from_size(output_size(output).to_i32_round());
+        let (surface, commits) = [false, true]
+            .into_iter()
+            .flat_map(|backdrop| {
+                self.layers_in_render_order(&layer_map, Layer::Background, backdrop)
+            })
+            .find(|(_, geo)| *geo == canvas)
+            .map(|(mapped, _)| (mapped.surface().wl_surface().clone(), mapped.commits()))?;
+
+        let relief = &mut self.output_state.get_mut(output)?.canvas_relief;
+        backend.with_primary_renderer(|renderer| {
+            relief.find(renderer, &surface, commits, get_monotonic_time())
+        })?
     }
 
     fn update_pointer_light(&mut self, output: &Output) {

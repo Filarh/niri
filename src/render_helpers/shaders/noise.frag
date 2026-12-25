@@ -1,5 +1,10 @@
 
-// Value noise shared by everything that's painted.
+// What everything that's painted has in common.
+
+// How thick the paint of a color is: lighter paint is thicker.
+float niri_paint_height(vec3 rgb) {
+    return dot(rgb, vec3(0.299, 0.587, 0.114));
+}
 
 float niri_hash(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030));

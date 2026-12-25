@@ -18,7 +18,7 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size};
 
 use super::canvas_relief::Relief;
-use super::gl_pass::{draw_triangles, set_target};
+use super::gl_pass::{draw_triangles, set_target, with_framebuffer};
 use super::renderer::AsGlesFrame as _;
 use super::shader_element::ShaderRenderElement;
 use super::shaders::{ProgramType, Shaders};
@@ -430,26 +430,22 @@ fn sum_up(
     use smithay::backend::renderer::Texture as _;
 
     renderer.with_profiled_context(gpu_span_location!("ink blots"), |gl| unsafe {
-        let mut fbo = 0;
-        gl.GenFramebuffers(1, &mut fbo);
-        gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, fbo);
-        set_target(gl, texture.tex_id(), texture.size());
+        with_framebuffer(gl, || {
+            set_target(gl, texture.tex_id(), texture.size());
 
-        gl.Disable(ffi::SCISSOR_TEST);
-        gl.ClearColor(0., 0., 0., 0.);
-        gl.Clear(ffi::COLOR_BUFFER_BIT);
-        gl.Enable(ffi::BLEND);
-        gl.BlendEquation(ffi::FUNC_ADD);
-        gl.BlendFunc(ffi::ONE, ffi::ONE);
+            gl.ClearColor(0., 0., 0., 0.);
+            gl.Clear(ffi::COLOR_BUFFER_BIT);
+            gl.Enable(ffi::BLEND);
+            gl.BlendEquation(ffi::FUNC_ADD);
+            gl.BlendFunc(ffi::ONE, ffi::ONE);
 
-        gl.UseProgram(program.program);
-        gl.Uniform2f(program.uniform_size, canvas.w as f32, canvas.h as f32);
-        draw_triangles(gl, &program.attributes, vertices);
+            gl.UseProgram(program.program);
+            gl.Uniform2f(program.uniform_size, canvas.w as f32, canvas.h as f32);
+            draw_triangles(gl, &program.attributes, vertices);
 
-        gl.Disable(ffi::BLEND);
-        gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
-        gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, 0);
-        gl.DeleteFramebuffers(1, &fbo);
+            gl.Disable(ffi::BLEND);
+            gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+        })
     })
 }
 

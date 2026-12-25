@@ -566,6 +566,12 @@ impl<W: LayoutElement> Tile<W> {
 
     /// The areas that nothing behind the tile shows through, for a tile at `location`.
     pub fn covers(&self, location: Point<f64, Logical>) -> Vec<Rectangle<f64, Logical>> {
+        // Painted text can be translucent anywhere.
+        let appears = self.open_animation.is_some() || self.alpha_animation.is_some();
+        if appears || self.oil_text() > 0. {
+            return Vec::new();
+        }
+
         let size = self.animated_tile_size();
         let radius = self.window.geometry_corner_radius();
         let radius = radius
@@ -595,13 +601,12 @@ impl<W: LayoutElement> Tile<W> {
         let shows_backdrop = effect.xray.unwrap_or(true)
             && (effect.xray == Some(true) || effect.oil == Some(true) || effect.blur == Some(true));
         let has_backdrop = self.fullscreen_progress() == 1. || shows_backdrop;
-        if has_backdrop && self.alpha_animation.is_none() {
+        if has_backdrop {
             return vec![whole];
         }
 
-        let see_through = self.alpha_animation.is_some()
-            || (rules.opacity.is_some_and(|opacity| opacity < 1.)
-                && !self.window.is_ignoring_opacity_window_rule());
+        let see_through = rules.opacity.is_some_and(|opacity| opacity < 1.)
+            && !self.window.is_ignoring_opacity_window_rule();
         if see_through {
             return Vec::new();
         }
@@ -614,6 +619,11 @@ impl<W: LayoutElement> Tile<W> {
                 area.intersection(whole)
             })
             .collect()
+    }
+
+    /// Whether there's sound that the paint behind the window didn't take yet.
+    pub fn has_ink_news(&self) -> bool {
+        self.ink_source.has_news(self.window.border_level_serial())
     }
 
     /// The window as seen by the wet paint on the canvas behind it, for a tile at `location`.

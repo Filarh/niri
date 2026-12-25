@@ -20,7 +20,9 @@ use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Transform};
 
-use crate::render_helpers::background_effect::{EffectAppearance, EffectMask, RenderParams};
+use crate::render_helpers::background_effect::{
+    flip_y, EffectAppearance, EffectMask, RenderParams,
+};
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
 use crate::render_helpers::oil::{OilOptions, OilThrottle, OilThrottleFrame};
 use crate::render_helpers::pace;
@@ -100,11 +102,11 @@ impl ClosingSurface {
         let location = location + origin;
 
         let texture = buffer.texture();
-        let mut geo_to_mask = Mat3::IDENTITY;
-        if texture.is_y_inverted() {
-            geo_to_mask = Mat3::from_translation(glam::Vec2::new(0., 1.))
-                * Mat3::from_scale(glam::Vec2::new(1., -1.));
-        }
+        let geo_to_mask = if texture.is_y_inverted() {
+            flip_y()
+        } else {
+            Mat3::IDENTITY
+        };
         let mut mask = EffectMask {
             texture: texture.clone(),
             geo_to_mask,

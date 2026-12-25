@@ -1776,6 +1776,13 @@ impl<W: LayoutElement> Layout<W> {
     /// Advances the wet paint on an output; call once per frame, when the canvas is on the screen.
     ///
     /// `relief` is of the picture that the canvas shows.
+    pub fn has_wet_ink(&self, output: &Output) -> bool {
+        self.monitor_for_output(output).is_some_and(|mon| {
+            mon.workspaces_with_render_geo()
+                .any(|(ws, _)| ws.has_wet_ink())
+        })
+    }
+
     pub fn update_ink(&mut self, output: &Output, relief: Option<&Relief>) {
         if let Some(mon) = self.monitor_for_output_mut(output) {
             for (ws, _) in mon.workspaces_with_render_geo_mut(true) {

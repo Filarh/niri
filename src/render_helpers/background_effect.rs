@@ -189,9 +189,7 @@ impl MaskSource {
             Mat3::from_translation(offset * k + c) * Mat3::from_scale(clip_size * k);
         geo_to_mask = surface_to_buffer(self.transform) * geo_to_mask;
         if self.y_inverted {
-            geo_to_mask = Mat3::from_translation(Vec2::new(0., 1.))
-                * Mat3::from_scale(Vec2::new(1., -1.))
-                * geo_to_mask;
+            geo_to_mask = flip_y() * geo_to_mask;
         }
 
         EffectMask {
@@ -817,6 +815,11 @@ pub fn damage_surface(states: &SurfaceData) {
     if let Some(effect) = states.data_map.get::<SurfaceBackgroundEffect>() {
         effect.0.lock().unwrap().damage();
     }
+}
+
+/// Turns texture coordinates upside down.
+pub fn flip_y() -> Mat3 {
+    Mat3::from_translation(Vec2::new(0., 1.)) * Mat3::from_scale(Vec2::new(1., -1.))
 }
 
 /// How the oil around a surface was last sketched, so that something in its place can go on with

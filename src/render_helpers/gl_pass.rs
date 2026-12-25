@@ -16,6 +16,19 @@ pub unsafe fn bind_texture(gl: &ffi::Gles2, unit: u32, texture: &GlesTexture) {
     }
 }
 
+/// Paints into textures, see [`set_target()`]: every pixel as is.
+pub unsafe fn with_framebuffer<T>(gl: &ffi::Gles2, paint: impl FnOnce() -> T) -> T {
+    let mut fbo = 0;
+    gl.GenFramebuffers(1, &mut fbo);
+    gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo);
+    gl.Disable(ffi::SCISSOR_TEST);
+    gl.Disable(ffi::BLEND);
+    let res = paint();
+    gl.BindFramebuffer(ffi::FRAMEBUFFER, 0);
+    gl.DeleteFramebuffers(1, &fbo);
+    res
+}
+
 /// Attaches a texture to the bound framebuffer.
 pub unsafe fn set_target(gl: &ffi::Gles2, tex: ffi::types::GLuint, size: Size<i32, Buffer>) {
     gl.Viewport(0, 0, size.w, size.h);

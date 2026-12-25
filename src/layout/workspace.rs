@@ -402,8 +402,20 @@ impl<W: LayoutElement> Workspace<W> {
         );
     }
 
+    pub fn has_wet_ink(&self) -> bool {
+        self.ink.is_wet()
+    }
+
     /// Advances the wet paint behind the windows.
     pub fn update_ink(&mut self, relief: Option<&Relief>) {
+        let has_news = !self.options.layout.level_meter.off
+            && self
+                .tiles_with_render_positions()
+                .any(|(tile, _, visible)| visible && tile.has_ink_news());
+        if !has_news && !self.ink.is_wet() {
+            return;
+        }
+
         let floating_visible = self.is_floating_visible();
         let scrolling = self.scrolling.tiles_with_render_positions_mut(false);
         let floating = self.floating.tiles_with_render_positions_mut(false);

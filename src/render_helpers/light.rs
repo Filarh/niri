@@ -463,6 +463,7 @@ mod tests {
         let (area, captured) = frame(310.);
         assert!(!captured);
         // The old and the new place overlap.
-        assert!(area > 0 && area <= 340 * 330, "{area}");
+        let across = (config().radius * UNEVEN_REACH * 2.) as i32;
+        assert!(area > 0 && area <= (across + 20) * (across + 10), "{area}");
     }
 }

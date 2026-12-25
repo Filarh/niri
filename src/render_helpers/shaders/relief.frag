@@ -28,6 +28,7 @@ uniform vec2 niri_light_material;
 const float NIRI_VARNISH = 0.10;
 
 float niri_noise(vec2 p);
+float niri_paint_height(vec3 rgb);
 float niri_spread(vec2 around, float seed);
 
 // Falls off smoothly to 0 at the reach of the light at most. It isn't a disc: it spreads like paint
@@ -72,7 +73,7 @@ vec4 niri_light_paint(vec4 color, vec2 slope, float falloff) {
     // Light through the glaze first: what's painted below shows better there.
     // A light glaze lets less through, or the light would look like a shadow on it.
     if (color.a < 0.98) {
-        float dark = clamp(color.a - dot(color.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+        float dark = clamp(color.a - niri_paint_height(color.rgb), 0.0, 1.0);
         color *= 1.0 - niri_light_material.y * dark * min(lit, 1.0);
     }
 

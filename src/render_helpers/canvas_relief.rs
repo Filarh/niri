@@ -4,15 +4,17 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use anyhow::{ensure, Context as _};
-use smithay::backend::allocator::Fourcc;
+use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::backend::allocator::{Buffer as _, Fourcc};
 use smithay::backend::renderer::gles::{ffi, GlesError, GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::{import_surface, RendererSurfaceStateUserData};
-use smithay::backend::renderer::{Offscreen as _, Renderer as _, Texture as _};
+use smithay::backend::renderer::{Bind, Offscreen as _, Renderer as _, Texture as _};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Buffer, Size, Transform};
 use smithay::wayland::compositor::with_states;
+use smithay::wayland::dmabuf::get_dmabuf;
 
-use super::gl_pass::set_target;
+use super::gl_pass::{set_target, with_framebuffer};
 use super::oil::{run_pass, PassProgram};
 use super::pace::Pace;
 use super::shaders::Shaders;
@@ -32,10 +34,10 @@ pub struct Relief {
     pub grooves: Rc<Grooves>,
 }
 
-/// Keeps the relief of the picture on one output.
+/// Finds the relief of the picture on one output, and keeps its strokes.
 #[derive(Debug, Default)]
 pub struct CanvasRelief {
-    relief: Option<Relief>,
+    grooves: Option<Rc<Grooves>>,
     /// Surface and its number of commits that the strokes were found for.
     found_for: Option<(WlSurface, u64)>,
     pace: Pace,
@@ -48,48 +50,49 @@ pub struct HeightsProgram(PassProgram);
 impl HeightsProgram {
     pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
         renderer.with_context(|gl| unsafe {
-            PassProgram::compile(gl, include_str!("shaders/heights.frag")).map(Self)
+            let src = concat!(
+                include_str!("shaders/heights.frag"),
+                include_str!("shaders/noise.frag")
+            );
+            PassProgram::compile(gl, src).map(Self)
         })?
     }
 }
 
 impl CanvasRelief {
-    /// Takes the picture from the surface that covers the canvas, if there's one.
-    pub fn update(
+    /// Takes the picture from the surface that covers the canvas, the `commits`th of it.
+    pub fn find(
         &mut self,
         renderer: &mut GlesRenderer,
-        surface: Option<(&WlSurface, u64)>,
+        surface: &WlSurface,
+        commits: u64,
         now: Duration,
-    ) -> Option<&Relief> {
-        let Some(((surface, commits), (texture, flipped))) =
-            surface.and_then(|surface| Some((surface, picture(renderer, surface.0)?)))
-        else {
-            *self = Self::default();
-            return None;
-        };
+    ) -> Option<Relief> {
+        let (texture, flipped) = picture(renderer, surface)?;
 
         let same_picture = self
             .found_for
             .as_ref()
             .is_some_and(|(of, at)| of == surface && *at == commits);
-        let grooves = match &self.relief {
-            Some(relief) if same_picture => relief.grooves.clone(),
-            Some(relief) if self.pace.step(now, MAX_FPS).is_none() => relief.grooves.clone(),
+        let grooves = match &self.grooves {
+            Some(grooves) if same_picture || self.pace.step(now, MAX_FPS).is_none() => {
+                grooves.clone()
+            }
             _ => {
                 self.found_for = Some((surface.clone(), commits));
                 let heights = heights(renderer, &texture, flipped).unwrap_or_else(|err| {
                     warn!("error reading the relief of the canvas: {err:?}");
                     Vec::new()
                 });
-                Rc::new(Grooves::from_heights(GRID.0 as usize, &heights))
+                let grooves = Rc::new(Grooves::from_heights(GRID.0 as usize, &heights));
+                self.grooves.insert(grooves).clone()
             }
         };
-        self.relief = Some(Relief {
+        Some(Relief {
             texture,
             flipped,
             grooves,
-        });
-        self.relief.as_ref()
+        })
     }
 }
 
@@ -105,6 +108,10 @@ fn picture(renderer: &mut GlesRenderer, surface: &WlSurface) -> Option<(GlesText
         }
         let texture = data.texture::<GlesTexture>(renderer.context_id())?;
         // Those of other kinds, e.g. of videos, can't be sampled like this.
+        if let Ok(dmabuf) = get_dmabuf(data.buffer()?) {
+            let ordinary = Bind::<Dmabuf>::supported_formats(renderer)?;
+            ordinary.contains(&dmabuf.format()).then_some(())?;
+        }
         texture.format()?;
         Some((texture.clone(), texture.is_y_inverted()))
     })
@@ -124,30 +131,25 @@ fn heights(
 
     let mut pixels = vec![0u8; (size.w * size.h * 4) as usize];
     let complete = renderer.with_context(|gl| unsafe {
-        let mut fbo = 0;
-        gl.GenFramebuffers(1, &mut fbo);
-        gl.BindFramebuffer(ffi::FRAMEBUFFER, fbo);
-        gl.Disable(ffi::SCISSOR_TEST);
-        gl.Disable(ffi::BLEND);
-        let cell = (1. / size.w as f32, 1. / size.h as f32);
-        run_pass(gl, &program.0, cell, picture, &target);
-        // Again, since reading needs the texture attached for both.
-        set_target(gl, target.tex_id(), target.size());
-        let complete = gl.CheckFramebufferStatus(ffi::FRAMEBUFFER) == ffi::FRAMEBUFFER_COMPLETE;
-        if complete {
-            gl.ReadPixels(
-                0,
-                0,
-                size.w,
-                size.h,
-                ffi::RGBA,
-                ffi::UNSIGNED_BYTE,
-                pixels.as_mut_ptr().cast(),
-            );
-        }
-        gl.BindFramebuffer(ffi::FRAMEBUFFER, 0);
-        gl.DeleteFramebuffers(1, &fbo);
-        complete
+        with_framebuffer(gl, || {
+            let cell = (1. / size.w as f32, 1. / size.h as f32);
+            run_pass(gl, &program.0, cell, picture, &target);
+            // Again, since reading needs the texture attached for both.
+            set_target(gl, target.tex_id(), target.size());
+            let complete = gl.CheckFramebufferStatus(ffi::FRAMEBUFFER) == ffi::FRAMEBUFFER_COMPLETE;
+            if complete {
+                gl.ReadPixels(
+                    0,
+                    0,
+                    size.w,
+                    size.h,
+                    ffi::RGBA,
+                    ffi::UNSIGNED_BYTE,
+                    pixels.as_mut_ptr().cast(),
+                );
+            }
+            complete
+        })
     })?;
     ensure!(complete, "incomplete framebuffer");
 

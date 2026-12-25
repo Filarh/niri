@@ -19,7 +19,7 @@ use smithay::gpu_span_location;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size};
 
 use super::background_effect::EffectMask;
-use super::gl_pass::{bind_texture, draw_quad, set_target};
+use super::gl_pass::{bind_texture, draw_quad, set_target, with_framebuffer};
 use super::shaders::Shaders;
 
 /// Logical pixels per pixel of the patch.
@@ -45,6 +45,11 @@ impl Look {
     /// Width of a stroke.
     fn width(&self) -> f64 {
         self.spread * 1.2
+    }
+
+    /// How far from the middle of a stroke it can still be seen.
+    fn half_width(&self) -> f64 {
+        self.width() * 0.8
     }
 
     /// How far contents always have paint around them.
@@ -222,6 +227,9 @@ pub fn damaged(
     let area = look.around(geometry, scale);
     let mut part = look.around(damage, scale);
     part.loc -= area.loc;
+    // Strokes look for contents up and down from their middle.
+    part.loc.y -= look.half_width();
+    part.size.h += look.half_width() * 2.;
     // Patch pixels are blended between.
     part.loc -= Point::from((PIXEL, PIXEL));
     part.size += Size::from((PIXEL, PIXEL)).upscale(2.);
@@ -281,51 +289,45 @@ impl SketchProgram {
         let targets = [spare, texture, spare, texture];
 
         renderer.with_profiled_context(gpu_span_location!("sketch"), |gl| unsafe {
-            gl.Disable(ffi::BLEND);
-            gl.Disable(ffi::SCISSOR_TEST);
-            let mut fbo = 0;
-            gl.GenFramebuffers(1, &mut fbo);
-            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, fbo);
+            with_framebuffer(gl, || {
+                for ((step, source), target) in self.0.iter().zip(sources).zip(targets) {
+                    gl.UseProgram(step.program);
+                    let uniform = |name: &std::ffi::CStr| {
+                        // Steps don't use all of them; missing ones are ignored.
+                        gl.GetUniformLocation(step.program, name.as_ptr())
+                    };
+                    gl.Uniform1i(uniform(c"tex"), 0);
+                    gl.Uniform2f(uniform(c"size"), size.x, size.y);
+                    gl.Uniform1f(uniform(c"step_size"), PIXEL as f32);
+                    gl.Uniform1f(uniform(c"seed"), look.seed);
+                    gl.Uniform1f(uniform(c"reach"), look.reach() as f32);
+                    gl.Uniform1f(uniform(c"width"), look.width() as f32);
+                    gl.Uniform1f(uniform(c"cover"), look.cover() as f32);
+                    gl.Uniform1f(uniform(c"mask_threshold"), contents.mask.threshold);
+                    gl.Uniform1f(uniform(c"mask_softness"), contents.mask.softness);
+                    gl.Uniform2f(uniform(c"origin"), area.loc.x as f32, area.loc.y as f32);
+                    gl.Uniform4f(
+                        uniform(c"keep_out"),
+                        keep_out.loc.x as f32,
+                        keep_out.loc.y as f32,
+                        keep_out_end.x as f32,
+                        keep_out_end.y as f32,
+                    );
+                    for (name, mat) in [
+                        (c"patch_to_geo", patch_to_geo),
+                        (c"geo_to_mask", contents.mask.geo_to_mask),
+                    ] {
+                        let mat = mat.to_cols_array();
+                        gl.UniformMatrix3fv(uniform(name), 1, ffi::FALSE, mat.as_ptr());
+                    }
 
-            for ((step, source), target) in self.0.iter().zip(sources).zip(targets) {
-                gl.UseProgram(step.program);
-                let uniform = |name: &std::ffi::CStr| {
-                    // Steps don't use all of them; missing ones are ignored.
-                    gl.GetUniformLocation(step.program, name.as_ptr())
-                };
-                gl.Uniform1i(uniform(c"tex"), 0);
-                gl.Uniform2f(uniform(c"size"), size.x, size.y);
-                gl.Uniform1f(uniform(c"step_size"), PIXEL as f32);
-                gl.Uniform1f(uniform(c"seed"), look.seed);
-                gl.Uniform1f(uniform(c"reach"), look.reach() as f32);
-                gl.Uniform1f(uniform(c"width"), look.width() as f32);
-                gl.Uniform1f(uniform(c"cover"), look.cover() as f32);
-                gl.Uniform1f(uniform(c"mask_threshold"), contents.mask.threshold);
-                gl.Uniform1f(uniform(c"mask_softness"), contents.mask.softness);
-                gl.Uniform2f(uniform(c"origin"), area.loc.x as f32, area.loc.y as f32);
-                gl.Uniform4f(
-                    uniform(c"keep_out"),
-                    keep_out.loc.x as f32,
-                    keep_out.loc.y as f32,
-                    keep_out_end.x as f32,
-                    keep_out_end.y as f32,
-                );
-                for (name, mat) in [
-                    (c"patch_to_geo", patch_to_geo),
-                    (c"geo_to_mask", contents.mask.geo_to_mask),
-                ] {
-                    let mat = mat.to_cols_array();
-                    gl.UniformMatrix3fv(uniform(name), 1, ffi::FALSE, mat.as_ptr());
+                    bind_texture(gl, 0, source);
+                    set_target(gl, target.tex_id(), target.size());
+                    draw_quad(gl, step.attrib_vert);
                 }
 
-                bind_texture(gl, 0, source);
-                set_target(gl, target.tex_id(), target.size());
-                draw_quad(gl, step.attrib_vert);
-            }
-
-            gl.BindTexture(ffi::TEXTURE_2D, 0);
-            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, 0);
-            gl.DeleteFramebuffers(1, &fbo);
+                gl.BindTexture(ffi::TEXTURE_2D, 0);
+            })
         })
     }
 }
@@ -377,8 +379,8 @@ mod tests {
         for i in 0..=100 {
             let away = f64::from(i) / 100.;
             let along = f64::max(away - 0.35, 0.) / 0.65;
-            let half = 0.8 * (1. - along * along).sqrt();
-            assert!((away + half) * width <= LOOK.reach());
+            let half = LOOK.half_width() * (1. - along * along).sqrt();
+            assert!(away * width + half <= LOOK.reach());
         }
         assert!(LOOK.cover() <= LOOK.reach());
     }
@@ -389,8 +391,9 @@ mod tests {
         let damage = Rectangle::new(Point::from((100., 100.)), Size::from((20., 20.)));
         let part = damaged(LOOK, geometry, damage, 1.);
         // The patch starts a margin before the surface, and so does the damage before the change.
-        assert_eq!(part.loc, Point::from((96, 96)));
-        assert_eq!(part.size, Size::from((80, 80)));
+        // Up and down there's half a stroke more.
+        assert_eq!(part.loc, Point::from((96, 83)));
+        assert_eq!(part.size, Size::from((80, 106)));
     }
 
     #[test]

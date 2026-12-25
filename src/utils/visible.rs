@@ -52,7 +52,10 @@ impl Visible {
         view: Rectangle<f64, Logical>,
         covers: impl IntoIterator<Item = Rectangle<f64, Logical>>,
     ) -> Self {
-        let covers = covers.into_iter().map(|cover| without_fringe(view, cover));
+        let covers = covers
+            .into_iter()
+            .filter_map(|cover| cover.intersection(view))
+            .map(|cover| without_fringe(view, cover));
         Self(subtract([view], covers))
     }
 
@@ -184,6 +187,9 @@ mod tests {
         let view = rect(0., 0., 100., 100.);
         assert!(Visible::new(view, [rect(9., 9., 82., 82.)]).is_empty());
         assert!(!Visible::new(view, [rect(9., 9., 71., 82.)]).is_empty());
+        // Neither does what's past it.
+        let visible = Visible::new(view, [rect(0., 103., 100., 1.)]);
+        assert!(visible.contains(Point::from((50., 99.))));
     }
 
     #[test]

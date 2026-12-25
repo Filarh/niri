@@ -29,6 +29,7 @@ uniform vec4 corner_radius;
 uniform mat3 input_to_geo;
 
 float niri_noise(vec2 p);
+float niri_paint_height(vec3 rgb);
 
 #if defined(NIRI_MASK)
 // Mask by the alpha of another texture, e.g. the surface that a background effect is under.
@@ -91,7 +92,7 @@ vec4 niri_light_paint(vec4 color, vec2 slope, float falloff);
 vec4 postprocess(vec4 color);
 
 float niri_height(vec2 coords) {
-    return dot(texture2D(tex, coords).rgb, vec3(0.299, 0.587, 0.114));
+    return niri_paint_height(texture2D(tex, coords).rgb);
 }
 #if defined(NIRI_OIL_TEXT)
 vec4 oil_paint_text(vec2 coords);
