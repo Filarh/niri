@@ -1437,7 +1437,7 @@ mod tests {
                     off: false,
                     blot_size: 34.0,
                     reach: 260.0,
-                    max_fps: 30,
+                    max_fps: 24,
                     low_color: Color {
                         r: 1.0,
                         g: 0.7019608,
