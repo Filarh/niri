@@ -157,6 +157,15 @@ pub fn is_lit() -> bool {
     CURRENT.get().is_some()
 }
 
+/// Whether the light can reach an area of the output being rendered.
+pub fn reaches(area: Rectangle<i32, Physical>) -> bool {
+    CURRENT.get().is_some_and(|light| {
+        let nearest = light.pos.constrain(area.to_f64());
+        let away = light.pos - nearest;
+        away.x.hypot(away.y) <= light.radius
+    })
+}
+
 /// Puts out the light until the returned value is dropped, for rendering into something that isn't
 /// the output itself.
 #[must_use]

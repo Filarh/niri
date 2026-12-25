@@ -37,6 +37,9 @@ pub struct Shaders {
     pub postprocess_clip_and_reveal: Option<GlesTexProgram>,
     /// The picture around the paint of an effect.
     pub ground: Option<GlesTexProgram>,
+    /// `ground` that leaves out what paint hides. The light looks at the slopes around it, so it's
+    /// only for where that doesn't reach.
+    pub ground_out_of_light: Option<GlesTexProgram>,
     pub resize: Option<ShaderProgram>,
     pub gradient_fade: Option<GlesTexProgram>,
     pub blur: Option<BlurProgram>,
@@ -322,28 +325,33 @@ impl Shaders {
             })
             .ok();
 
-        let ground = renderer
-            .compile_custom_texture_shader(
-                concat!(
-                    include_str!("ground.frag"),
-                    include_str!("noise.frag"),
-                    include_str!("relief.frag"),
-                ),
-                &with_light(&[
-                    UniformName::new("niri_scale", UniformType::_1f),
-                    UniformName::new("input_to_geo", UniformType::Matrix3x3),
-                    UniformName::new("niri_mask", UniformType::_1i),
-                    UniformName::new("geo_to_mask", UniformType::Matrix3x3),
-                    UniformName::new("painted", UniformType::_1f),
-                    UniformName::new("covered", UniformType::_2f),
-                    UniformName::new("niri_flow", UniformType::_1i),
-                    UniformName::new("tex_size", UniformType::_2f),
-                ]),
-            )
-            .map_err(|err| {
-                warn!("error compiling ground shader: {err:?}");
-            })
-            .ok();
+        let mut compile_ground = |defines: &str| {
+            renderer
+                .compile_custom_texture_shader(
+                    [
+                        include_str!("ground.frag").replace("//_DEFINES_", defines),
+                        include_str!("noise.frag").to_owned(),
+                        include_str!("relief.frag").to_owned(),
+                    ]
+                    .concat(),
+                    &with_light(&[
+                        UniformName::new("niri_scale", UniformType::_1f),
+                        UniformName::new("input_to_geo", UniformType::Matrix3x3),
+                        UniformName::new("niri_mask", UniformType::_1i),
+                        UniformName::new("geo_to_mask", UniformType::Matrix3x3),
+                        UniformName::new("painted", UniformType::_1f),
+                        UniformName::new("covered", UniformType::_2f),
+                        UniformName::new("niri_flow", UniformType::_1i),
+                        UniformName::new("tex_size", UniformType::_2f),
+                    ]),
+                )
+                .map_err(|err| {
+                    warn!("error compiling ground shader: {err:?}");
+                })
+                .ok()
+        };
+        let ground = compile_ground("//_DEFINES_");
+        let ground_out_of_light = compile_ground("//_DEFINES_\n#define NIRI_COVERED");
 
         let resize = compile_resize_program(renderer, include_str!("resize.frag"))
             .map_err(|err| {
@@ -392,6 +400,7 @@ impl Shaders {
             postprocess_clip_and_mask,
             postprocess_clip_and_reveal,
             ground,
+            ground_out_of_light,
             resize,
             gradient_fade,
             blur,

@@ -34,8 +34,6 @@ uniform sampler2D niri_mask;
 uniform mat3 geo_to_mask;
 // How much of the paint is there, 0 for only light.
 uniform float painted;
-// Half a texel of the mask if nothing shows below where the mask is full, 0 otherwise.
-uniform vec2 covered;
 // Direction of the strokes, and the size of `tex` in pixels.
 uniform sampler2D niri_flow;
 uniform vec2 tex_size;
@@ -45,21 +43,28 @@ float niri_paint_height(vec3 rgb);
 float niri_light_falloff();
 vec4 niri_light_on(vec2 slope, float falloff);
 
-vec2 mask_coords(vec2 coords) {
+float paint_at(vec2 coords) {
     vec2 geo = clamp((input_to_geo * vec3(coords, 1.0)).xy, 0.0, 1.0);
-    return (geo_to_mask * vec3(geo, 1.0)).xy;
+    return texture2D(niri_mask, (geo_to_mask * vec3(geo, 1.0)).xy).a * painted;
 }
 
-// Whether paint hides this pixel and those next to it, which look at each other for their slopes.
-bool is_covered(vec2 mask) {
+#if defined(NIRI_COVERED)
+// Half a texel of the mask if nothing shows below where the mask is full, 0 otherwise.
+uniform vec2 covered;
+
+// Whether paint hides this pixel and those next to it.
+bool is_covered() {
     if (covered.x <= 0.0)
         return false;
     // Together these are blended from every texel that the pixels next to this one are.
+    vec2 geo = clamp((input_to_geo * vec3(v_coords, 1.0)).xy, 0.0, 1.0);
+    vec2 mask = (geo_to_mask * vec3(geo, 1.0)).xy;
     vec2 other = vec2(covered.x, -covered.y);
     float least = min(min(texture2D(niri_mask, mask - covered).a, texture2D(niri_mask, mask + covered).a),
                       min(texture2D(niri_mask, mask - other).a, texture2D(niri_mask, mask + other).a));
     return least > 0.999;
 }
+#endif
 
 float height(vec4 color) {
     return niri_paint_height(color.rgb);
@@ -92,14 +97,15 @@ void main() {
     vec2 right = dFdx(v_coords);
     vec2 down = dFdy(v_coords);
 
-    vec2 mask = mask_coords(v_coords);
-    if (is_covered(mask)) {
+#if defined(NIRI_COVERED)
+    if (is_covered()) {
         gl_FragColor = vec4(0.0);
         return;
     }
+#endif
 
     // From sharp to strokes about as long as those of the painting, which take over from there.
-    float paint = texture2D(niri_mask, mask).a * painted;
+    float paint = paint_at(v_coords);
     vec4 color = vec4(0.0);
     vec2 slope = vec2(0.0);
     if (paint > 0.0) {

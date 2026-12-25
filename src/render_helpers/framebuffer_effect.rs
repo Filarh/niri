@@ -616,7 +616,13 @@ impl FramebufferEffectElement {
         let Some(mask) = &self.mask else {
             return Ok(());
         };
-        let Some(program) = Shaders::get_from_frame(frame).ground.clone() else {
+        let shaders = Shaders::get_from_frame(frame);
+        let program = if light::reaches(clamped_dst) {
+            &shaders.ground
+        } else {
+            &shaders.ground_out_of_light
+        };
+        let Some(program) = program.clone() else {
             return Ok(());
         };
         let (alpha, reveal) = self.appearance.map_or((1., 1.), |a| (a.alpha, a.reveal));
