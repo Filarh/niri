@@ -76,14 +76,18 @@ vec4 blend_header(vec4 color, vec2 coords_geo) {
 // painted along brush strokes rather than uniformly fading in.
 uniform float niri_reveal;
 
-// `soft` is how gradually each stroke gets there.
-float niri_stroke_reveal(float reveal, float soft) {
+// When each stroke is painted, from 0 to 1.
+float niri_stroke_order() {
     // Slanted, elongated strokes in screen space.
     vec2 p = gl_FragCoord.xy;
     vec2 q = vec2(p.x * 0.866 + p.y * 0.5, p.y * 0.866 - p.x * 0.5);
-    float n = niri_noise(vec2(q.x / 40.0, q.y / 6.0)) * 0.7
+    return niri_noise(vec2(q.x / 40.0, q.y / 6.0)) * 0.7
         + niri_noise(q / 9.0) * 0.3;
-    return clamp((reveal * (1.0 + soft) - n) / soft, 0.0, 1.0);
+}
+
+// `soft` is how gradually each stroke gets there.
+float niri_stroke_reveal(float reveal, float soft, float order) {
+    return clamp((reveal * (1.0 + soft) - order) / soft, 0.0, 1.0);
 }
 #endif
 
@@ -127,7 +131,6 @@ void main() {
         inside = niri_rounding_alpha(coords_geo.xy * geo_size, geo_size, corner_radius);
     vec2 edge = vec2(dFdx(inside), dFdy(inside));
 
-    float light = niri_light_falloff();
 #if defined(NIRI_MASK)
     vec3 coords_mask = geo_to_mask * coords_geo;
     // A header above the surface gets what the surface has at its edge, so clamp.
@@ -135,7 +138,11 @@ void main() {
     float mask = texture2D(niri_mask, coords_mask.xy).a;
     float mask_reveal = clamp((mask - mask_threshold) / mask_softness, 0.0, 1.0);
     // Where paint runs out, it's lit about as much as what's next to it.
-    light *= mix(0.3, 1.0, mask_reveal);
+    float light = 0.0;
+    if (mask_reveal > 0.0)
+        light = niri_light_falloff() * mix(0.3, 1.0, mask_reveal);
+#else
+    float light = niri_light_falloff();
 #endif
     if (light > 0.0) {
         // Lighter paint is thicker, and all of it gets thinner towards the edges.
@@ -152,10 +159,17 @@ void main() {
     // painted in along brush strokes, so that it dissolves stroke by stroke as the surface
     // fades in or out.
     // The more gradually a mask ends, the more gradually strokes do.
-    color = color * niri_stroke_reveal(niri_reveal, 0.25)
-        * niri_stroke_reveal(mask_reveal, max(0.25, mask_softness * 1.6));
+    // Most of it is either there already or nowhere.
+    if (mask_reveal <= 0.0) {
+        color = vec4(0.0);
+    } else if (min(niri_reveal, mask_reveal) < 1.0) {
+        float order = niri_stroke_order();
+        color = color * niri_stroke_reveal(niri_reveal, 0.25, order)
+            * niri_stroke_reveal(mask_reveal, max(0.25, mask_softness * 1.6), order);
+    }
 #elif defined(NIRI_REVEAL)
-    color = color * niri_stroke_reveal(niri_reveal, 0.25);
+    if (niri_reveal < 1.0)
+        color = color * niri_stroke_reveal(niri_reveal, 0.25, niri_stroke_order());
 #endif
 
     // Apply final alpha and tint.
