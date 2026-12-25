@@ -18,6 +18,7 @@ use smithay::utils::{Scale, Transform};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
+use crate::ui::colors::{set_source, UiColors};
 use crate::utils::{output_size, to_physical_precise_round};
 
 const PADDING: i32 = 8;
@@ -72,6 +73,10 @@ impl HotkeyOverlay {
 
     pub fn on_hotkey_config_updated(&mut self, mod_key: ModKey) {
         self.mod_key = mod_key;
+        self.buffers.borrow_mut().clear();
+    }
+
+    pub fn on_colors_updated(&mut self) {
         self.buffers.borrow_mut().clear();
     }
 
@@ -311,6 +316,8 @@ fn render(
 ) -> anyhow::Result<RenderedOverlay> {
     let _span = tracy_client::span!("hotkey_overlay::render");
 
+    let colors = UiColors::new(config);
+
     // let margin = MARGIN * scale;
     let padding: i32 = to_physical_precise_round(scale, PADDING);
     let line_interval: i32 = to_physical_precise_round(scale, LINE_INTERVAL);
@@ -349,7 +356,8 @@ fn render(
 
     let attrs = AttrList::new();
     attrs.insert(AttrString::new_family("Monospace"));
-    attrs.insert(AttrColor::new_background(12000, 12000, 12000));
+    let [r, g, b] = colors.key().map(|x| (x * f64::from(u16::MAX)) as u16);
+    attrs.insert(AttrColor::new_background(r, g, b));
 
     layout.set_attributes(Some(&attrs));
     let key_sizes = strings
@@ -385,7 +393,7 @@ fn render(
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
     let cr = cairo::Context::new(&surface)?;
-    cr.set_source_rgb(0.1, 0.1, 0.1);
+    set_source(&cr, colors.background);
     cr.paint()?;
 
     cr.move_to(padding.into(), padding.into());
@@ -393,7 +401,7 @@ fn render(
     layout.context().set_round_glyph_positions(false);
     layout.set_font_description(Some(&font));
 
-    cr.set_source_rgb(1., 1., 1.);
+    set_source(&cr, colors.text);
 
     cr.move_to(((width - title_size.0) / 2).into(), padding.into());
     layout.set_attributes(Some(&bold));
@@ -432,7 +440,7 @@ fn render(
     cr.line_to(width.into(), height.into());
     cr.line_to(0., height.into());
     cr.line_to(0., 0.);
-    cr.set_source_rgb(0.5, 0.8, 1.0);
+    set_source(&cr, colors.accent);
     // Keep the border width even to avoid blurry edges.
     cr.set_line_width((f64::from(BORDER) / 2. * scale).round() * 2.);
     cr.stroke()?;
@@ -481,11 +489,11 @@ fn action_name(action: &Action) -> String {
         Action::ToggleOverview => String::from("Open the Overview"),
         Action::Screenshot(_, _) => String::from("Take a Screenshot"),
         Action::Spawn(args) => format!(
-            "Spawn <span face='monospace' bgcolor='#000000'>{}</span>",
+            "Spawn <span face='monospace'>{}</span>",
             args.first().unwrap_or(&String::new())
         ),
         Action::SpawnSh(command) => format!(
-            "Spawn <span face='monospace' bgcolor='#000000'>{}</span>",
+            "Spawn <span face='monospace'>{}</span>",
             // Fairly crude but should get the job done in most cases.
             command.split_ascii_whitespace().next().unwrap_or("")
         ),

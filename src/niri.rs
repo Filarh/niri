@@ -172,6 +172,7 @@ use crate::render_helpers::{
 };
 #[cfg(feature = "xdp-gnome-screencast")]
 use crate::screencasting::Screencasting;
+use crate::ui::colors::UiColors;
 use crate::ui::config_error_notification::ConfigErrorNotification;
 use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
 use crate::ui::fullscreen_reveal::{self, FullscreenReveal, FullscreenRevealRenderElement};
@@ -1543,6 +1544,13 @@ impl State {
             // Output config did not change from the last disk load, so we need to preserve the
             // transient changes.
             preserved_output_config = Some(mem::take(&mut old_config.outputs));
+        }
+
+        let ui_colors = UiColors::new(&config);
+        if ui_colors != UiColors::new(&old_config) {
+            self.niri.hotkey_overlay.on_colors_updated();
+            self.niri.config_error_notification.on_colors_updated();
+            self.niri.exit_confirm_dialog.on_colors_updated(&ui_colors);
         }
 
         let binds_changed = config.binds != old_config.binds;

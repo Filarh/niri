@@ -18,6 +18,7 @@ use crate::animation::{Animation, Clock};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
+use crate::ui::colors::{set_source, UiColors};
 use crate::utils::{output_size, to_physical_precise_round};
 
 const PADDING: i32 = 8;
@@ -63,6 +64,10 @@ impl ConfigErrorNotification {
             0.,
             c.animations.config_notification_open_close.0,
         )
+    }
+
+    pub fn on_colors_updated(&mut self) {
+        self.buffers.borrow_mut().clear();
     }
 
     pub fn show_created(&mut self, created_path: &Path) {
@@ -143,10 +148,11 @@ impl ConfigErrorNotification {
         let output_size = output_size(output);
         let path = self.created_path.as_deref();
 
+        let colors = UiColors::new(&self.config.borrow());
         let mut buffers = self.buffers.borrow_mut();
         let buffer = buffers
             .entry(NotNan::new(scale).unwrap())
-            .or_insert_with(move || render(renderer.as_gles_renderer(), scale, path).ok());
+            .or_insert_with(move || render(renderer.as_gles_renderer(), scale, path, &colors).ok());
         let buffer = buffer.clone()?;
 
         let size = buffer.logical_size();
@@ -178,19 +184,21 @@ fn render(
     renderer: &mut GlesRenderer,
     scale: f64,
     created_path: Option<&Path>,
+    colors: &UiColors,
 ) -> anyhow::Result<TextureBuffer<GlesTexture>> {
     let _span = tracy_client::span!("config_error_notification::render");
 
     let padding: i32 = to_physical_precise_round(scale, PADDING);
 
-    let mut text = error_text(true);
-    let mut border_color = (1., 0.3, 0.3);
+    let mut text = error_text(Some(&colors.key_hex()));
+    let mut border_color = colors.danger;
     if let Some(path) = created_path {
         text = format!(
             "Created a default config file at \
-             <span face='monospace' bgcolor='#000000'>{path:?}</span>",
+             <span face='monospace' bgcolor='{}'>{path:?}</span>",
+            colors.key_hex(),
         );
-        border_color = (0.5, 1., 0.5);
+        border_color = colors.accent;
     };
 
     let mut font = FontDescription::from_string(FONT);
@@ -209,7 +217,7 @@ fn render(
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
     let cr = cairo::Context::new(&surface)?;
-    cr.set_source_rgb(0.1, 0.1, 0.1);
+    set_source(&cr, colors.background);
     cr.paint()?;
 
     cr.move_to(padding.into(), padding.into());
@@ -218,7 +226,7 @@ fn render(
     layout.set_font_description(Some(&font));
     layout.set_markup(&text);
 
-    cr.set_source_rgb(1., 1., 1.);
+    set_source(&cr, colors.text);
     pangocairo::functions::show_layout(&cr, &layout);
 
     cr.move_to(0., 0.);
@@ -226,7 +234,7 @@ fn render(
     cr.line_to(width.into(), height.into());
     cr.line_to(0., height.into());
     cr.line_to(0., 0.);
-    cr.set_source_rgb(border_color.0, border_color.1, border_color.2);
+    set_source(&cr, border_color);
     // Keep the border width even to avoid blurry edges.
     cr.set_line_width((f64::from(BORDER) / 2. * scale).round() * 2.);
     cr.stroke()?;
@@ -247,11 +255,11 @@ fn render(
     Ok(buffer)
 }
 
-pub fn error_text(markup: bool) -> String {
-    let command = if markup {
-        "<span face='monospace' bgcolor='#000000'>niri validate</span>"
+pub fn error_text(key_background: Option<&str>) -> String {
+    let command = if let Some(color) = key_background {
+        format!("<span face='monospace' bgcolor='{color}'>niri validate</span>")
     } else {
-        "niri validate"
+        String::from("niri validate")
     };
 
     format!("Failed to parse the config file. Please run {command} to see the errors.")

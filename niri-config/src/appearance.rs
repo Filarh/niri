@@ -680,9 +680,9 @@ impl Default for LevelMeter {
             blot_size: 34.,
             reach: 260.,
             max_fps: 24,
-            low_color: Color::from_rgba8_unpremul(0xff, 0xb3, 0xb4, 255),
-            high_color: Color::from_rgba8_unpremul(0xf2, 0xc1, 0x4e, 255),
-            peak_color: Color::from_rgba8_unpremul(0xe0, 0x30, 0x4a, 255),
+            low_color: Color::from_rgba8_unpremul(0xc0, 0xc0, 0xc0, 255),
+            high_color: Color::from_rgba8_unpremul(0xe0, 0xe0, 0xe0, 255),
+            peak_color: Color::from_rgba8_unpremul(0xff, 0xff, 0xff, 255),
             deep_color: None,
         }
     }

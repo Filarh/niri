@@ -20,6 +20,7 @@ use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
+use crate::ui::colors::{set_source, UiColors};
 use crate::utils::{output_size, to_physical_precise_round};
 
 const KEY_NAME: &str = "Enter";
@@ -54,22 +55,28 @@ enum State {
     Hiding(Animation),
 }
 
+/// The scale 1 buffer is always there: without it the dialog can't be shown.
+fn fallback_buffers(colors: &UiColors) -> HashMap<NotNan<f64>, Option<MemoryBuffer>> {
+    let buffer = render(1., colors)
+        .inspect_err(|err| warn!("error creating the exit confirm dialog: {err:?}"))
+        .ok();
+    HashMap::from([(NotNan::new(1.).unwrap(), buffer)])
+}
+
 impl ExitConfirmDialog {
     pub fn new(clock: Clock, config: Rc<RefCell<Config>>) -> Self {
-        let buffer = match render(1.) {
-            Ok(x) => Some(x),
-            Err(err) => {
-                warn!("error creating the exit confirm dialog: {err:?}");
-                None
-            }
-        };
+        let colors = UiColors::new(&config.borrow());
 
         Self {
             state: State::Hidden,
-            buffers: RefCell::new(HashMap::from([(NotNan::new(1.).unwrap(), buffer)])),
+            buffers: RefCell::new(fallback_buffers(&colors)),
             clock,
             config,
         }
+    }
+
+    pub fn on_colors_updated(&mut self, colors: &UiColors) {
+        self.buffers.replace(fallback_buffers(colors));
     }
 
     pub fn can_show(&self) -> bool {
@@ -173,7 +180,7 @@ impl ExitConfirmDialog {
 
         let buffer = buffers
             .entry(NotNan::new(scale).unwrap())
-            .or_insert_with(|| render(scale).ok());
+            .or_insert_with(|| render(scale, &UiColors::new(&self.config.borrow())).ok());
         let buffer = buffer.as_ref().unwrap_or(&fallback);
 
         let size = buffer.logical_size();
@@ -222,10 +229,10 @@ impl ExitConfirmDialog {
     }
 }
 
-fn render(scale: f64) -> anyhow::Result<MemoryBuffer> {
+fn render(scale: f64, colors: &UiColors) -> anyhow::Result<MemoryBuffer> {
     let _span = tracy_client::span!("exit_confirm_dialog::render");
 
-    let markup = text(true);
+    let markup = text(Some(&colors.key_hex()));
 
     let padding: i32 = to_physical_precise_round(scale, PADDING);
 
@@ -246,7 +253,7 @@ fn render(scale: f64) -> anyhow::Result<MemoryBuffer> {
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
     let cr = cairo::Context::new(&surface)?;
-    cr.set_source_rgb(0.1, 0.1, 0.1);
+    set_source(&cr, colors.background);
     cr.paint()?;
 
     cr.move_to(padding.into(), padding.into());
@@ -256,7 +263,7 @@ fn render(scale: f64) -> anyhow::Result<MemoryBuffer> {
     layout.set_alignment(Alignment::Center);
     layout.set_markup(&markup);
 
-    cr.set_source_rgb(1., 1., 1.);
+    set_source(&cr, colors.text);
     pangocairo::functions::show_layout(&cr, &layout);
 
     cr.move_to(0., 0.);
@@ -264,7 +271,7 @@ fn render(scale: f64) -> anyhow::Result<MemoryBuffer> {
     cr.line_to(width.into(), height.into());
     cr.line_to(0., height.into());
     cr.line_to(0., 0.);
-    cr.set_source_rgb(1., 0.3, 0.3);
+    set_source(&cr, colors.danger);
     // Keep the border width even to avoid blurry edges.
     cr.set_line_width((f64::from(BORDER) / 2. * scale).round() * 2.);
     cr.stroke()?;
@@ -282,9 +289,9 @@ fn render(scale: f64) -> anyhow::Result<MemoryBuffer> {
     Ok(buffer)
 }
 
-fn text(markup: bool) -> String {
-    let key = if markup {
-        format!("<span face='mono' bgcolor='#2C2C2C'> {KEY_NAME} </span>")
+fn text(key_background: Option<&str>) -> String {
+    let key = if let Some(color) = key_background {
+        format!("<span face='mono' bgcolor='{color}'> {KEY_NAME} </span>")
     } else {
         String::from(KEY_NAME)
     };
@@ -299,7 +306,7 @@ fn text(markup: bool) -> String {
 pub fn a11y_node() -> accesskit::Node {
     let mut node = accesskit::Node::new(accesskit::Role::AlertDialog);
     node.set_label("Exit niri");
-    node.set_description(text(false));
+    node.set_description(text(None));
     node.set_modal();
     node
 }
