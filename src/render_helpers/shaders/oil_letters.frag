@@ -27,24 +27,32 @@ void main() {
     vec2 p = v_coords * size;
     vec4 color = texture2D(ink, v_coords);
     float text = smoothstep(0.05, 0.5, abs(color.a * 2.0 - 1.0));
-    bg = texture2D(clean, v_coords).rgb;
-    dir = color.rgb - bg;
-    dir /= max(dot(dir, dir), 0.02);
 
     // The hand isn't steady, and the brush is pressed harder in some places.
     vec4 w = sin(p.yxxy * vec4(0.31, 0.27, 0.113, 0.171) + p.xyyx * vec4(0.083, 0.119, 0.071, 0.047));
     p += w.xy * 1.1;
     float lift = 0.5 + 0.25 * (w.z + w.w);
-
-    // It drags paint along: the farther, the more it has lifted.
     vec2 drag = vec2(-0.90, 0.44);
+    // Bristles run along the drag.
+    vec2 q = vec2(dot(p, drag), dot(p, vec2(0.44, 0.90)));
+    vec3 paint = texture2D(brushes, vec2(0.25 + 0.5 * fract(q.x * 0.013), fract(q.y * 0.052))).rgb;
+
+    // Most of a tile is between the letters. That lookup needs the pixels next to this one, too.
+    if (text <= 0.0 || v_keep <= 0.0) {
+        gl_FragColor = vec4(0.0);
+        return;
+    }
+
+    bg = texture2D(clean, v_coords).rgb;
+    dir = color.rgb - bg;
+    dir /= max(dot(dir, dir), 0.02);
+
+    // The brush drags paint along: the farther, the more it has lifted.
     float near = max(mark(p), mark(p + drag * 1.2));
     float far = max(0.85 * mark(p + drag * 3.0), 0.7 * lift * mark(p + drag * 5.5));
     float m = max(near, far);
 
-    // Bristles run along the drag, and catch the light like the other strokes do.
-    vec2 q = vec2(dot(p, drag), dot(p, vec2(0.44, 0.90)));
-    vec3 paint = texture2D(brushes, vec2(0.25 + 0.5 * fract(q.x * 0.013), fract(q.y * 0.052))).rgb;
+    // Bristles catch the light like the other strokes do.
     m = smoothstep(0.10 + 0.55 * (1.0 - paint.r) * (0.4 + lift), 0.8, m);
     // The sketch doesn't end at a line: it runs out of paint, bristle by bristle.
     m *= smoothstep(0.0, 0.35, v_keep - 0.6 * (1.0 - paint.r) - 0.15 * (1.0 - lift));
