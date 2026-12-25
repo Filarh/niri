@@ -44,21 +44,24 @@ float niri_edge_noise(vec2 p);
 vec4 blend_header(vec4 color, vec2 coords_geo) {
     vec2 pos = coords_geo * geo_size;
 
+    // The title and the buttons stay: they are what differs from the header's start in this row.
+    vec4 plain = texture2D(tex, v_coords + vec2((16.0 / geo_size.x - coords_geo.x) / input_to_geo[0][0], 0.0));
+    vec2 below = vec2(coords_geo.x, (header_height + 1.5) / geo_size.y);
+    vec4 content = texture2D(niri_content, (geo_to_content * vec3(below, 1.0)).xy);
+
+    // A title is only readable on its own background. When the two are far apart, e.g. a light
+    // header above dark contents, blend below the title only, and with softer strokes.
+    float apart = smoothstep(0.25, 0.8, distance(plain.rgb, content.rgb));
+
     // Strokes of the two reach into each other.
     float bristle = niri_edge_noise(vec2(pos.x / 46.0, pos.y * 0.7));
     float sway = niri_edge_noise(vec2(pos.x / 90.0, 5.0));
-    float t = pos.y / header_height + (bristle - 0.5) * 0.20 + (sway - 0.5) * 0.16;
+    float t = pos.y / header_height + (bristle - 0.5) * mix(0.20, 0.07, apart) + (sway - 0.5) * 0.16;
     // Only the content is left where they meet.
-    float ratio = max(smoothstep(0.12, 0.92, t), smoothstep(header_height - 4.0, header_height - 1.0, pos.y));
-    if (ratio <= 0.0)
-        return color;
-
-    // The title and the buttons stay: they are what differs from the header's start in this row.
-    vec4 plain = texture2D(tex, v_coords + vec2((16.0 / geo_size.x - coords_geo.x) / input_to_geo[0][0], 0.0));
+    float ratio = max(smoothstep(mix(0.12, 0.74, apart), mix(0.92, 1.0, apart), t),
+                      smoothstep(header_height - 4.0, header_height - 1.0, pos.y));
     ratio *= 1.0 - smoothstep(0.03, 0.20, distance(color.rgb, plain.rgb));
 
-    vec2 below = vec2(coords_geo.x, (header_height + 1.5) / geo_size.y);
-    vec4 content = texture2D(niri_content, (geo_to_content * vec3(below, 1.0)).xy);
     // Keeps the content's translucency, so that the same background shows through both.
     return mix(color, content, ratio * step(0.01, content.a));
 }
